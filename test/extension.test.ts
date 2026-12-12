@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import garden, { convertSessionFile, gardenPathsFor, readConfig } from "../extensions/garden.ts";
 import { collectJobs, convertGroup, prepareGroup, processFile } from "../src/cli.ts";
-import { generateDirIndex } from "../src/index-page.ts";
+import { INDEX_FILE_NAME } from "../src/index-page.ts";
 import { listProjectSessions } from "../src/session-list.ts";
 import { localDate } from "../src/naming.ts";
 import { buildSampleJsonl } from "./sample.ts";
@@ -436,7 +436,7 @@ test("Transplant: ignore stale index and pending edits, protect against cycles a
     const stamp = "2026-09-14T01:00:00Z";
     writeFileSync(parentFile, sess("p", stamp, "parent"));
     convertSessionFile(parentFile);
-    const index = (await generateDirIndex(out))!.file;
+    const index = path.join(out, INDEX_FILE_NAME);
     const original = sess("s", stamp, "source");
     const header = JSON.parse(original.split("\n")[0]);
     writeFileSync(sessionFile, original);
@@ -463,14 +463,12 @@ test("Transplant: ignore stale index and pending edits, protect against cycles a
         const child = next.find(s => s.id === "s")!;
         assert.equal(child.parentSessionPath, parentFile);
         await assert.rejects(move(parent, child), /后代/);
-        const clean = readFileSync(index, "utf8");
-        assert.match(clean, /^  - .*source/m);
-        writeFileSync(index, clean.replace(/^(  - .*source.*)$/m, "$1 to-delete"));
+        assert.equal(readFileSync(index, "utf8"), "# outdated index\n");
+        unlinkSync(index);
         await move(child, null);
         assert.equal(header.parentSession, undefined);
         assert.equal(readFileSync(sessionFile, "utf8"), original);
-        assert.match(readFileSync(index, "utf8"), /^- .*source/m);
-        assert.doesNotMatch(readFileSync(index, "utf8"), /to-delete/);
+        assert.equal(existsSync(index), false);
         c.dispose(); return null;
       } },
     });

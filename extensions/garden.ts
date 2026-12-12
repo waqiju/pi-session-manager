@@ -490,9 +490,8 @@ export default function (pi: ExtensionAPI) {
                     throw new Error("导出目标变化");
                   }
                   processFile({ ...one, base: source.mdBase, srcMtime: Infinity }, gardenDir, levels);
-                  await generateDirIndex(gardenDir);
                 } catch (e) {
-                  throw new Error(`已换父，刷新失败: ${(e as Error).message}；请检查索引并重新导出`);
+                  throw new Error(`已换父，刷新失败: ${(e as Error).message}；请重新导出会话`);
                 }
               },
               renameSession: async (item, name) => {

@@ -122,10 +122,10 @@ SSH/MOSH 下发送 OSC 52 到客户端终端，无客户端助手。选择器复
 **Ctrl+T Transplant（移栽）**：仅 Current。在树或搜索结果选中源会话，按 Ctrl+T
 进入独立的父级搜索，隐藏源及其后代。空搜索首项 Root 解除父级；Enter 直接移动，
 展开新父链并定位原会话；Esc 恢复先前的查询、折叠和选择。不会切换会话或复制消息。
-`src/transplant.ts` 写入前核对目标祖先的磁盘 header，不检查 index.md。移栽成功后会重建索引，
-未同步的手工编辑会被覆盖；如需保留，请先用 Ctrl+G 反向同步。
+`src/transplant.ts` 写入前核对目标祖先的磁盘 header，不读取或重建 `index.md`。
+如需更新索引，可手动执行 `/gardener-output index`。
 仅 Pi 空闲时写入；避免其他进程同时写同一会话，文件变更检测不等同于跨进程锁。
-复用 `rewriteSessionParent` 后刷新源已有的各级导出和项目索引，不重写后代。
+复用 `rewriteSessionParent` 后刷新源已有的各级导出，不重写后代。
 
 **Ctrl+G 反向同步**：把人工编辑过的 index.md（调缩进换父 / 行尾 `to-delete` / `to-archive`）
 应用回 sessions——先一一对账（数量 + id），确认条汇总 N 换父 · M 删除 · K 归档后执行；
