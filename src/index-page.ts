@@ -113,7 +113,7 @@ export interface DirIndexResult {
  * 数据源 = 目录内 md 产物（frontmatter only，不读正文）；无会话 → null（不写空索引）。
  * 链接目标 = 该会话实际存在的最高级别 md（l3>l2>l1>l0，与选择器一致）。
  */
-export async function generateDirIndex(dir: string): Promise<DirIndexResult | null> {
+export async function generateDirIndex(dir: string, expectedIndex?: string | null): Promise<DirIndexResult | null> {
   const items = await listProjectSessions(dir, { fullText: false });
   if (items.length === 0) return null;
   const roots = buildSessionTree(items);
@@ -128,7 +128,9 @@ export async function generateDirIndex(dir: string): Promise<DirIndexResult | nu
     return { href: `./${path.basename(abs)}`, size };
   });
   const file = path.join(dir, INDEX_FILE_NAME);
-  if (existsSync(file) && readFileSync(file, "utf-8") === content) {
+  const current = existsSync(file) ? readFileSync(file, "utf-8") : null;
+  if (expectedIndex !== undefined && current !== expectedIndex) throw new Error("index.md 已变更，未覆盖");
+  if (current === content) {
     return { file, sessions: items.length, roots: roots.length, changed: false };
   }
   writeFileSync(file, content);

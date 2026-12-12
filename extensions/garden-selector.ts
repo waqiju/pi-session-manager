@@ -60,6 +60,7 @@ export interface SelectorOptions {
   loadAll: (onProgress: (loaded: number, total: number) => void) => Promise<SessionListItem[]>;
   onSelect: (path: string) => void;
   onCancel: () => void;
+  transplant?: (source: SessionListItem, parent: SessionListItem | null) => Promise<void>;
   /** 重命名（pi SessionManager.appendSessionInfo 同路径）；成功返回新 mdBase（可选） */
   renameSession?: (item: SessionListItem, name: string) => Promise<string | undefined>;
   /** 新建子 session（parentSession = 选中项；空 session，pi 自动切换过去） */
@@ -88,6 +89,10 @@ export interface SelectorOptions {
 }
 
 // ---------- 显示小工具 ----------
+
+function sessionLabel(s: SessionListItem): string {
+  return (s.name ?? s.firstMessage).replace(/[\x00-\x1f\x7f]/g, " ").trim() || s.mdBase;
+}
 
 function shortenPath(p: string): string {
   const home = os.homedir();
@@ -304,6 +309,16 @@ export class GardenSelectorComponent {
   private loadSeq: Record<Scope, number> = { current: 0, all: 0 };
 
   private searchInput = new LineInput();
+  private moving?: {
+    source: SessionListItem;
+    targets: SessionListItem[];
+    byPath: Map<string, SessionListItem>;
+    search: LineInput;
+    preSearchKey?: string;
+    collapsed: Set<string>;
+    help: boolean;
+    saving: boolean;
+  };
   private renameInput = new LineInput();
   private renameTarget: SessionListItem | null = null;
   private confirmingPathMerge: string[] | null = null;
@@ -408,7 +423,7 @@ export class GardenSelectorComponent {
   }
 
   private refilter(policy: "preserve" | "first" | "reveal" = "preserve", targetKey?: string): void {
-    const items = this.items[this.scope] ?? [];
+    const items = this.moving?.targets ?? this.items[this.scope] ?? [];
     let selectedKey = policy === "reveal" ? targetKey : this.selectedKey();
     const query = this.searchInput.getValue().trim();
     this.queryError = null;
@@ -423,6 +438,11 @@ export class GardenSelectorComponent {
         }
       }
       this.flat = visibleSessionTree(roots, this.collapsed);
+      // The virtual root is a destination only, never a search hit or session action.
+      if (this.moving) this.flat.unshift({
+        session: { ...this.moving.source, path: "", name: "⟨ Root · 提升为独立根节点 ⟩" },
+        depth: 0, isLast: true, ancestorContinues: [], descendantCount: 0, collapsed: false,
+      });
       // 普通结构更新保留身份；目标被折叠时回退到最近可见祖先。
       if (selectedKey && !this.flat.some((n) => basenameAny(n.session.path) === selectedKey)) {
         const parents = new Map(visibleSessionTree(roots, new Set()).map((n) => [basenameAny(n.session.path), n.parentKey]));
@@ -680,13 +700,72 @@ export class GardenSelectorComponent {
     }
   }
 
+  private beginTransplant(): void {
+    if (this.scope !== "current") return this.setStatus("移栽仅支持 Current", "error", 3000);
+    const source = this.flat[this.selectedIndex]?.session;
+    if (!source || this.loading.current) return;
+    const items = this.items.current ?? [];
+    const byPath = new Map(items.map(s => [s.path, s]));
+    const excluded = new Set([source.path]);
+    for (const { session } of flattenSessionTree(buildSessionTree(items))) {
+      if (session.parentSessionPath && excluded.has(session.parentSessionPath)) excluded.add(session.path);
+    }
+    this.moving = {
+      source, byPath, targets: items.filter(s => !excluded.has(s.path)), saving: false,
+      search: this.searchInput, preSearchKey: this.preSearchKey, collapsed: this.collapsed, help: this.showHelp,
+    };
+    this.setStatus(null);
+    this.showHelp = false;
+    this.searchInput = new LineInput();
+    this.preSearchKey = undefined;
+    this.collapsed = new Set(this.collapsed);
+    this.refilter("reveal", source.parentSessionPath && basenameAny(source.parentSessionPath));
+    if (!this.selectedIndex && this.flat.length > 1) this.selectedIndex = 1;
+  }
+
+  private endTransplant(moved: boolean): void {
+    const m = this.moving!;
+    this.moving = undefined;
+    this.showHelp = m.help;
+    this.collapsed = m.collapsed;
+    this.searchInput = moved ? new LineInput() : m.search;
+    this.preSearchKey = moved ? undefined : m.preSearchKey;
+    this.refilter("reveal", basenameAny(m.source.path));
+  }
+
+  private async applyTransplant(parent: SessionListItem | null): Promise<void> {
+    const m = this.moving!;
+    if (m.source.parentSessionPath === parent?.path) {
+      this.endTransplant(false);
+      this.setStatus("父节点未变化", "info", 2000);
+      return;
+    }
+    m.saving = true;
+    this.setStatus("正在移栽…");
+    try {
+      await this.opts.transplant!(m.source, parent);
+      this.items.current = this.items.current!.map(s => s === m.source ? { ...s, parentSessionPath: parent?.path } : s);
+      this.items.all = null;
+      ++this.loadSeq.all;
+      this.loading.all = false;
+      this.endTransplant(true);
+      this.setStatus(`已移栽到 ${parent ? sessionLabel(parent) : "Root"}`, "info", 3000);
+    } catch (e) {
+      this.endTransplant(false);
+      this.setStatus((e as Error).message, "error", 6000);
+      await this.loadScope("current");
+    } finally {
+      if (!this.disposed) this.requestRender();
+    }
+  }
+
   // ----- 输入分发 -----
 
   handleInput(data: string): void {
     // Never let a delayed initial load override an interaction already in progress.
     this.initialSelectionPending = false;
     const kb = this.keybindings;
-    if (this.mergingPaths) return;
+    if (this.mergingPaths || this.moving?.saving) return;
     if (this.confirmingPathMerge) {
       if (kb.matches(data, "tui.select.confirm")) void this.mergePaths(true);
       else if (kb.matches(data, "tui.select.cancel")) this.confirmingPathMerge = null;
@@ -729,7 +808,7 @@ export class GardenSelectorComponent {
       if (this.renameInput.handleInput(data)) this.requestRender();
       return;
     }
-    if (isCtrlLetter(data, "h")) {
+    if (!this.moving && isCtrlLetter(data, "h")) {
       this.showHelp = !this.showHelp;
       this.requestRender();
       return;
@@ -748,7 +827,9 @@ export class GardenSelectorComponent {
       this.selectedIndex = Math.min(this.flat.length - 1, this.selectedIndex + this.maxVisible);
     } else if (kb.matches(data, "tui.select.confirm")) {
       const selected = this.flat[this.selectedIndex];
-      if (selected) {
+      if (selected && this.moving) {
+        void this.applyTransplant(selected.session.path ? selected.session : null);
+      } else if (selected) {
         this.setStatus(null);
         this.opts.onSelect(selected.session.path);
         return; // done() 后组件即销毁，不再渲染
@@ -756,13 +837,20 @@ export class GardenSelectorComponent {
     } else if (kb.matches(data, "tui.select.cancel")) {
       this.setStatus(null);
       const previous = this.searchInput.getValue();
-      if (previous) {
+      if (this.moving) {
+        this.endTransplant(false);
+      } else if (previous) {
         this.searchInput.setValue("");
         this.searchChanged(previous);
       } else {
         this.opts.onCancel();
         return;
       }
+    } else if (this.moving) {
+      const previous = this.searchInput.getValue();
+      if (this.searchInput.handleInput(data)) this.searchChanged(previous);
+    } else if (this.opts.transplant && isCtrlLetter(data, "t")) {
+      this.beginTransplant();
     } else if (kb.matches(data, "tui.input.tab")) {
       this.toggleScope();
       return;
@@ -812,6 +900,11 @@ export class GardenSelectorComponent {
   }
 
   private renderHeader(width: number): string[] {
+    if (this.moving) {
+      const { source, byPath } = this.moving;
+      const parent = byPath.get(source.parentSessionPath ?? "");
+      return [this.theme.bold(truncateToWidth(`Transplant · ${sessionLabel(source)} · 当前父级: ${parent ? sessionLabel(parent) : "Root"}`, width, "…"))];
+    }
     const title = this.theme.bold(this.scope === "current" ? "garden Sessions (Current Folder)" : "garden Sessions (All)");
     let scopeText: string;
     if (this.loading[this.scope]) {
@@ -846,7 +939,9 @@ export class GardenSelectorComponent {
       const color = this.statusMessage.type === "error" ? "error" : "accent";
       return this.theme.fg(color, truncateToWidth(this.statusMessage.message, width, "…"));
     }
+    if (this.moving) return this.theme.fg("muted", truncateToWidth("↑↓ 选择父节点 · Enter 移栽 · Esc 取消 · 输入搜索", width, "…"));
     const hints = [this.searchInput.getValue() ? "Esc 清除搜索并定位" : "Esc 关闭", 'Enter 切换 · Tab scope · re:<正则> · "精确短语"'];
+    if (this.opts.transplant && this.scope === "current") hints.splice(1, 0, "Ctrl+T 移栽");
     if (this.opts.onNewChild) hints.push("Ctrl+N 新建子会话");
     if (this.opts.copyToClipboard) hints.push("Ctrl+Y 复制子树");
     if (this.opts.renameSession) hints.push("Ctrl+R 改名");
@@ -864,6 +959,7 @@ export class GardenSelectorComponent {
       'Tab 切换 Current/All · 输入搜索 · re:<正则> · "精确短语"',
       "搜索编辑：←/→ · Home/End · Backspace/Delete · Ctrl+A/E/U/K/W",
     ];
+    if (this.opts.transplant) commands.push("Ctrl+T Transplant 移栽子树（仅 Current；选父节点或 Root）");
     if (this.opts.onNewChild) commands.push("Ctrl+N 新建子会话");
     if (this.opts.copyToClipboard) commands.push("Ctrl+Y 复制子树");
     if (this.opts.renameSession) commands.push("Ctrl+R 改名（Enter 保存 / Esc 取消）");
@@ -889,7 +985,19 @@ export class GardenSelectorComponent {
     const isConfirming = this.confirmingDelete?.path === s.path;
     const isCurrent = this.isCurrent(s);
     const prefix = treePrefix(node);
-    const displayText = (s.name ?? s.firstMessage).replace(/[\x00-\x1f\x7f]/g, " ").trim();
+    if (this.moving && !s.path) return truncateToWidth((isSelected ? "› " : "  ") + s.name, width, "…");
+    let displayText = sessionLabel(s);
+    if (this.moving && this.searchInput.getValue().trim()) {
+      const seen = new Set([s.path]);
+      let ancestor = s.parentSessionPath;
+      while (ancestor && !seen.has(ancestor)) {
+        seen.add(ancestor);
+        const parent = this.moving.byPath.get(ancestor);
+        if (!parent) break;
+        displayText += ` ‹ ${sessionLabel(parent)}`;
+        ancestor = parent.parentSessionPath;
+      }
+    }
     let rightPart = `${s.messageCount} ${formatAge(s.modified)}`;
     if (this.scope === "all" && s.cwd) rightPart = `${shortenPath(s.cwd)} ${rightPart}`;
     const cursor = isSelected ? this.theme.fg("accent", "› ") : "  ";

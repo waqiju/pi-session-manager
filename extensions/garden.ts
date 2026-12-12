@@ -55,6 +55,7 @@ import {
 } from "../src/reverse-sync.ts";
 import { gardenDirForSessionDir, gardenRootForSessionDir, listAllSessions, listProjectSessions } from "../src/session-list.ts";
 import { applyPathMerge, preparePathMerge, type PathMergePlan } from "../src/path-merge.ts";
+import { transplantSession } from "../src/transplant.ts";
 import { copyToClipboard } from "./garden-clipboard.ts";
 import { deleteGardenOutputs, deleteSessionFile } from "./garden-files.ts";
 import { GardenSelectorComponent } from "./garden-selector.ts";
@@ -472,6 +473,28 @@ export default function (pi: ExtensionAPI) {
               copyToClipboard,
               pathMerge,
               reverseSync,
+              transplant: async (source, parent) => {
+                const index = await transplantSession(sessionDir, gardenDir, source, parent, () => ctx.isIdle());
+                try {
+                  // Pi 1.9 returns the live header. Keep subsequent whole-file flushes consistent.
+                  const header = ctx.sessionManager.getHeader();
+                  if (header?.id === source.id) {
+                    if (parent) header.parentSession = parent.path;
+                    else delete header.parentSession;
+                  }
+                  // Keep the existing sequence number and refresh even non-default levels:
+                  // the selector always reads the highest one, regardless of current config.
+                  const [one] = prepareGroup([{ src: source.path, sub: path.basename(sessionDir) }], (_, e) => { throw e; });
+                  const levels = GARDEN_LEVELS.filter(l => existsSync(path.join(gardenDir, `${source.mdBase}.${l}.md`)));
+                  if (!one || one.id !== source.id || !levels.length || avoidForeignBase(gardenDir, source.mdBase, source.id) !== source.mdBase) {
+                    throw new Error("导出目标变化");
+                  }
+                  processFile({ ...one, base: source.mdBase, srcMtime: Infinity }, gardenDir, levels);
+                  await generateDirIndex(gardenDir, index);
+                } catch (e) {
+                  throw new Error(`已换父，刷新失败: ${(e as Error).message}；请检查索引并重新导出`);
+                }
+              },
               renameSession: async (item, name) => {
                 // 与内建 /resume 同一实现路径；随后立即重转，让 md frontmatter/文件名同步新名
                 const { SessionManager } = (await import("@earendil-works/pi-coding-agent")) as any;

@@ -119,6 +119,14 @@ SSH/MOSH 下发送 OSC 52 到客户端终端，无客户端助手。选择器复
 是否支持/允许 OSC 52（tmux 也需允许传递）。Base64 >100,000 字符预先拒绝，避免 Pi
 只写远程原生剪贴板却被误判为客户端成功；不截断内容。复制的绝对路径仍在运行 pi 的机器。
 `buildSubtreeCopyText` 可直测）、
+**Ctrl+T Transplant（移栽）**：仅 Current。在树或搜索结果选中源会话，按 Ctrl+T
+进入独立的父级搜索，隐藏源及其后代。空搜索首项 Root 解除父级；Enter 直接移动，
+展开新父链并定位原会话；Esc 恢复先前的查询、折叠和选择。不会切换会话或复制消息。
+`src/transplant.ts` 写入前核对目标祖先的磁盘 header，并检查 index.md 的缩进和标记；
+旧索引缺少新会话时允许操作。请先处理未同步的手工编辑（非结构性文本不会保留）。
+仅 Pi 空闲时写入；避免其他进程同时写同一会话，文件变更检测不等同于跨进程锁。
+复用 `rewriteSessionParent` 后刷新源已有的各级导出和项目索引，不重写后代。
+
 **Ctrl+G 反向同步**：把人工编辑过的 index.md（调缩进换父 / 行尾 `to-delete` / `to-archive`）
 应用回 sessions——先一一对账（数量 + id），确认条汇总 N 换父 · M 删除 · K 归档后执行；
 归档挪 jsonl 到 `1_archived/`（header 加 archivedTreePath/archivedAt，pi 容忍额外字段）。

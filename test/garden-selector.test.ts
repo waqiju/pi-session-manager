@@ -127,6 +127,42 @@ function plain(c: GardenSelectorComponent, width = 100): string {
     .join("\n");
 }
 
+test("Transplant: 过滤整棵子树，取消恢复搜索，确认跟随并允许提升为根", async () => {
+  const source = makeItem({ mdBase: "a", name: "source" });
+  const leaf = makeItem({ mdBase: "b", name: "leaf", parentSessionPath: source.path });
+  const root = makeItem({ mdBase: "c", name: "project" });
+  const dest = makeItem({ mdBase: "d", name: "target", parentSessionPath: root.path });
+  const moves: (string | null)[] = [];
+  const h = harness([source, leaf, root, dest], undefined, {
+    transplant: async (s: SessionListItem, p: SessionListItem | null) => {
+      assert.equal(s.path, source.path);
+      moves.push(p?.path ?? null);
+    },
+  });
+  const key = (k: string) => h.c.handleInput(k);
+  try {
+    await flush();
+    key("source"); key("\x14");
+    assert.match(plain(h.c), /Transplant/);
+    assert.doesNotMatch(plain(h.c), /leaf/);
+    key("\t"); key("\x0e"); key("target");
+    assert.match(plain(h.c), /target ‹ project/);
+    key("\x1b");
+    assert.match(plain(h.c), /› source/);
+    assert.doesNotMatch(plain(h.c), /project/);
+    assert.deepEqual(h.newChildren, []);
+    key("\x1b[116;5u"); key("target"); key("\r"); key("\r"); await flush();
+    assert.deepEqual(moves, [dest.path]);
+    assert.match(plain(h.c), /› .*source/);
+    assert.match(plain(h.c), /leaf/);
+    assert.deepEqual(h.selected, []);
+    key("\x14"); key("\x1b[5~"); key("\r"); await flush();
+    assert.deepEqual(moves, [dest.path, null]);
+    key("\t"); await flush(); key("\x14");
+    assert.match(plain(h.c), /仅支持 Current/);
+  } finally { h.c.dispose(); }
+});
+
 test("选择器: 初始化定位当前会话且刷新不抢选择", async () => {
   const items = Array.from({ length: 20 }, (_, i) => makeItem({ mdBase: `initial-${i}`, name: `entry-${i}` }));
   const h = harness(items, undefined, { currentFilePath: `/alias/initial-18.jsonl`, maxVisible: 3 });

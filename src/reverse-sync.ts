@@ -20,7 +20,8 @@
  *     归档目标 1_archived/ 子目录天然不被转换/列举。
  */
 
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { nodeLabel } from "./format.ts";
 import type { SessionListItem } from "./session-list.ts";
@@ -220,7 +221,9 @@ function rewriteHeader(
   mutate: (header: Record<string, unknown>) => void,
 ): FsOpResult {
   let text: string;
+  let before;
   try {
+    before = statSync(jsonlPath, { bigint: true });
     text = readFileSync(jsonlPath, "utf-8");
   } catch (e) {
     return { ok: false, error: `读取失败: ${(e as Error).message}` };
@@ -238,9 +241,13 @@ function rewriteHeader(
   }
   mutate(header);
   const out = `${JSON.stringify(header)}${nl < 0 ? "\n" : text.slice(nl)}`;
-  const tmp = `${jsonlPath}.tmp-reverse-sync`;
+  const tmp = `${jsonlPath}.tmp-${randomUUID()}`;
   try {
-    writeFileSync(tmp, out);
+    writeFileSync(tmp, out, { flag: "wx", mode: Number(before.mode & 0o777n) });
+    const after = statSync(jsonlPath, { bigint: true });
+    if (before.ino !== after.ino || before.size !== after.size || before.mtimeNs !== after.mtimeNs) {
+      throw new Error("会话有并发写入，请等候空闲后重试");
+    }
     renameSync(tmp, jsonlPath);
   } catch (e) {
     try {

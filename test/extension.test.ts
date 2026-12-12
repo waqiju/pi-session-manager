@@ -6,6 +6,8 @@ import path from "node:path";
 import { test } from "node:test";
 import garden, { convertSessionFile, gardenPathsFor, readConfig } from "../extensions/garden.ts";
 import { collectJobs, convertGroup, prepareGroup, processFile } from "../src/cli.ts";
+import { generateDirIndex } from "../src/index-page.ts";
+import { listProjectSessions } from "../src/session-list.ts";
 import { localDate } from "../src/naming.ts";
 import { buildSampleJsonl } from "./sample.ts";
 
@@ -422,6 +424,58 @@ test("扩展: SSH 网页打开文档/索引，切会话保留服务，reload/qui
         await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
       }
     });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("Transplant: active session, stale index, pending edits, disk cycles and root", async () => {
+  const { root, sessionFile } = setup();
+  try {
+    const dir = path.dirname(sessionFile);
+    const out = path.join(root, "garden", path.basename(dir));
+    const parentFile = path.join(dir, "p.jsonl");
+    const stamp = "2026-09-14T01:00:00Z";
+    writeFileSync(parentFile, sess("p", stamp, "parent"));
+    convertSessionFile(parentFile);
+    const index = (await generateDirIndex(out))!.file;
+    const original = sess("s", stamp, "source");
+    const header = JSON.parse(original.split("\n")[0]);
+    writeFileSync(sessionFile, original);
+    convertSessionFile(sessionFile, ["l1", "l2", "l3"]);
+    const { pi, commands } = mockPi();
+    garden(pi as any);
+    let idle = false;
+    await commands.get("garden")!.handler("", {
+      hasUI: true, isIdle: () => idle,
+      sessionManager: { getSessionDir: () => dir, getSessionFile: () => sessionFile, getHeader: () => header },
+      ui: { custom: async (factory: any) => {
+        const c = factory({ requestRender() {} }, {}, {}, () => {});
+        const move = c.opts.transplant;
+        const items = await listProjectSessions(out);
+        const source = items.find(s => s.id === "s")!;
+        const parent = items.find(s => s.id === "p")!;
+        await assert.rejects(move(source, parent), /空闲/);
+        idle = true;
+        await move(source, parent);
+        assert.equal(header.parentSession, parentFile);
+        assert.equal(readFileSync(sessionFile, "utf8"), JSON.stringify(header) + original.slice(original.indexOf("\n")));
+        const next = await listProjectSessions(out);
+        const child = next.find(s => s.id === "s")!;
+        assert.equal(child.parentSessionPath, parentFile);
+        await assert.rejects(move(parent, child), /后代/);
+        const clean = readFileSync(index, "utf8");
+        assert.match(clean, /^  - .*source/m);
+        writeFileSync(index, clean.replace(/^  - /m, "- "));
+        await assert.rejects(move(child, null), /Ctrl\+G/);
+        assert.equal(header.parentSession, parentFile);
+        writeFileSync(index, clean);
+        await move(child, null);
+        assert.equal(header.parentSession, undefined);
+        assert.equal(readFileSync(sessionFile, "utf8"), original);
+        assert.match(readFileSync(index, "utf8"), /^- .*source/m);
+        c.dispose(); return null;
+      } },
+    });
+    assert.equal(readFileSync(sessionFile, "utf8"), original);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
