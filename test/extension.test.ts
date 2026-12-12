@@ -427,7 +427,7 @@ test("扩展: SSH 网页打开文档/索引，切会话保留服务，reload/qui
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("Transplant: active session, stale index, pending edits, disk cycles and root", async () => {
+test("Transplant: ignore stale index and pending edits, protect against cycles and refresh active session", async () => {
   const { root, sessionFile } = setup();
   try {
     const dir = path.dirname(sessionFile);
@@ -453,6 +453,7 @@ test("Transplant: active session, stale index, pending edits, disk cycles and ro
         const items = await listProjectSessions(out);
         const source = items.find(s => s.id === "s")!;
         const parent = items.find(s => s.id === "p")!;
+        writeFileSync(index, "# outdated index\n");
         await assert.rejects(move(source, parent), /空闲/);
         idle = true;
         await move(source, parent);
@@ -464,14 +465,12 @@ test("Transplant: active session, stale index, pending edits, disk cycles and ro
         await assert.rejects(move(parent, child), /后代/);
         const clean = readFileSync(index, "utf8");
         assert.match(clean, /^  - .*source/m);
-        writeFileSync(index, clean.replace(/^  - /m, "- "));
-        await assert.rejects(move(child, null), /Ctrl\+G/);
-        assert.equal(header.parentSession, parentFile);
-        writeFileSync(index, clean);
+        writeFileSync(index, clean.replace(/^(  - .*source.*)$/m, "$1 to-delete"));
         await move(child, null);
         assert.equal(header.parentSession, undefined);
         assert.equal(readFileSync(sessionFile, "utf8"), original);
         assert.match(readFileSync(index, "utf8"), /^- .*source/m);
+        assert.doesNotMatch(readFileSync(index, "utf8"), /to-delete/);
         c.dispose(); return null;
       } },
     });

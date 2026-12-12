@@ -474,7 +474,7 @@ export default function (pi: ExtensionAPI) {
               pathMerge,
               reverseSync,
               transplant: async (source, parent) => {
-                const index = await transplantSession(sessionDir, gardenDir, source, parent, () => ctx.isIdle());
+                await transplantSession(sessionDir, gardenDir, source, parent, () => ctx.isIdle());
                 try {
                   // Pi 1.9 returns the live header. Keep subsequent whole-file flushes consistent.
                   const header = ctx.sessionManager.getHeader();
@@ -490,7 +490,7 @@ export default function (pi: ExtensionAPI) {
                     throw new Error("导出目标变化");
                   }
                   processFile({ ...one, base: source.mdBase, srcMtime: Infinity }, gardenDir, levels);
-                  await generateDirIndex(gardenDir, index);
+                  await generateDirIndex(gardenDir);
                 } catch (e) {
                   throw new Error(`已换父，刷新失败: ${(e as Error).message}；请检查索引并重新导出`);
                 }

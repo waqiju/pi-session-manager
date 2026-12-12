@@ -1,6 +1,6 @@
 {
   "name": "pi-session-manager",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "PSM: file-driven background Pi sessions, with garden Markdown archives and Pi extension",
   "type": "module",
   "private": true,
