@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -44,7 +43,7 @@ function setup(): { root: string; sessionFile: string } {
 /** env 补丁在 fn 全程有效（含 async fn 的所有 await 之后），落定后才还原 */
 async function withEnv<T>(patch: Record<string, string | undefined>, fn: () => T | Promise<T>): Promise<T> {
   const saved: Record<string, string | undefined> = {};
-  const effectivePatch = { SSH_CONNECTION: undefined, SSH_CLIENT: undefined, PI_GARDEN_OPEN_MODE: undefined, ...patch };
+  const effectivePatch = { SSH_CONNECTION: undefined, SSH_CLIENT: undefined, PI_CLIENT_MACHINE: undefined, ...patch };
   for (const k of Object.keys(effectivePatch)) {
     saved[k] = process.env[k];
     if (effectivePatch[k] === undefined) delete process.env[k];
@@ -393,35 +392,26 @@ test("扩展: /gardener-open 必定先转换且按写路径真实 base 打开（
   }
 });
 
-test("扩展: SSH 网页打开文档/索引，切会话保留服务，reload/quit 释放端口", async () => {
+test("扩展: SSH 文档和索引按最新规则生成客户端链接，未匹配不启动本机应用", async () => {
   const { root, sessionFile } = setup();
-  const socket = createServer();
-  await new Promise<void>((r) => socket.listen(0, "127.0.0.1", r));
-  const port = (socket.address() as { port: number }).port;
-  await new Promise<void>((r) => socket.close(() => r()));
   try {
-    await withEnv({ SSH_CONNECTION: "client server", PI_GARDEN_PREVIEW_PORT: String(port), PI_GARDEN_OPEN_CMD: "command-that-must-not-run" }, async () => {
-      const { pi, commands, handlers } = mockPi();
+    await withEnv({ SSH_CONNECTION: "192.0.2.5 1234 192.0.2.6 22", PI_GARDEN_OPEN_CMD: "command-that-must-not-run" }, async () => {
+      const { pi, commands } = mockPi();
       garden(pi as any);
       const logs: string[] = [];
       const ctx = { ...mockCtx(sessionFile, logs), sessionManager: { getSessionFile: () => sessionFile, getSessionDir: () => path.dirname(sessionFile) } };
       const open = commands.get("gardener-open")!;
-      const url = () => logs.at(-1)!.match(/http:\/\/[^\s]+/)![0];
-      try {
-        await open.handler("", ctx);
-        const docUrl = url();
-        assert.equal((await fetch(docUrl)).status, 200);
-        assert.ok(logs.at(-1)!.includes("ssh -L"));
-        await open.handler("index", ctx);
-        assert.match(await (await fetch(url())).text(), /href=/);
-        await handlers.get("session_shutdown")!({ reason: "resume" }, ctx);
-        assert.equal((await fetch(docUrl)).status, 200);
-        await handlers.get("session_shutdown")!({ reason: "reload" }, ctx);
-        await assert.rejects(fetch(docUrl));
-        await open.handler("l1", ctx);
-        assert.equal((await fetch(url())).status, 200, "port can be reopened after cleanup");
-      } finally {
-        await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
+      await open.handler("", ctx);
+      assert.match(logs.at(-1)!, /未匹配 openMappings .*192\.0\.2\.5.*\n.*\.l3\.md/);
+      writeFileSync(path.join(root, "settings.json"), JSON.stringify({
+        openMappings: [{ client: "192.0.2.5", from: root, to: "Q:/" }],
+      }));
+      for (const [arg, suffix] of [["", ".l3.md"], ["index", "index.md"], ["l1", ".l1.md"]]) {
+        await open.handler(arg, ctx);
+        const msg = logs.at(-1)!;
+        assert.ok(msg.includes("\x1b]8;;file:///Q:/garden/"), msg);
+        assert.ok(msg.includes(`${suffix}\x1b\\`), msg);
+        assert.ok(msg.includes(`${suffix}\x1b]8;;\x1b\\`), msg);
       }
     });
   } finally { rmSync(root, { recursive: true, force: true }); }

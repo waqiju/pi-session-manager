@@ -59,8 +59,8 @@ ephemeral session（无 session 文件）静默跳过；非常规路径布局（
 | `/gardener-output` | 立即转换当前 session，notify 结果 |
 | `/gardener-output all` | 全量回填整个 sessions 树（等价 CLI 目录模式）；收尾重建有变化目录的 index.md |
 | `/gardener-output index` | 重建当前项目 garden 目录的 index.md（不转换） |
-| `/gardener-open [lN]` | SSH 下输出网页预览 URL，非 SSH 下用默认浏览器打开 md；**打开前必定增量转换**（isUpToDate 三项比对，新鲜时近乎零成本），以写路径返回的真实文件名定位——不自算文件名（单 session 组重算序号恒 001，撞 slug 会开错文件；2026-09-24 实例）；默认取存在的最高级别（l3>l2>l1>l0），可指定级别（不在默认导出集时按需只生成该级别）；转换失败则 open 失败，不做只读兜底 |
-| `/gardener-open index` | 重建当前项目目录的 index.md 并用默认浏览器打开（打开前总是重建，保证看到最新） |
+| `/gardener-open [lN]` | SSH 下显示客户端文件链接，非 SSH 下用本地应用打开 md；**打开前必定增量转换**（isUpToDate 三项比对，新鲜时近乎零成本），以写路径返回的真实文件名定位——不自算文件名（单 session 组重算序号恒 001，撞 slug 会开错文件；2026-09-24 实例）；默认取存在的最高级别（l3>l2>l1>l0），可指定级别（不在默认导出集时按需只生成该级别）；转换失败则 open 失败，不做只读兜底 |
+| `/gardener-open index` | 重建当前项目目录的 index.md 并按同样规则打开（打开前总是重建，保证看到最新） |
 
 ## /garden 快速选择器
 
@@ -195,41 +195,39 @@ CLI 和扩展都读取 `sessions/` 同级的 `settings.json`。`garden.pathMappi
 | `PI_GARDEN` | `1` | `0` = 完全停用扩展（不注册任何事件/命令） |
 | `PI_GARDEN_LEVELS` | `l1,l3` | 导出级别（逗号分隔，子集 `l0/l1/l2/l3`，大小写不敏感；全部非法回退默认）。l0 与源 jsonl 冗余、l2 语料与 l3 重叠，默认不导；旧配置产出的其他级别文件按归档语义保留，不会自动清理 |
 | `PI_GARDEN_LIVE_INTERVAL_S` | `5` | live 触发最小间隔（秒，可小数）；`0` = 关闭 live 触发 |
-| `PI_GARDEN_OPEN_MODE` | `auto` | auto：检测 SSH_CONNECTION/SSH_CLIENT 后输出网页预览 URL，否则本地打开；web/local 强制覆盖（tmux 环境继承可能导致自动检测不准） |
-| `PI_GARDEN_PREVIEW_PORT` | `13322` | 网页预览固定端口（1–65535）；客户端需 SSH -L 转发同一端口，冲突明确报错，不自动换端口 |
+| `PI_CLIENT_MACHINE` | 未设置 | SSH 客户端名称，优先于来源 IP 匹配 `openMappings` |
 | `PI_GARDEN_OPEN_CMD` | 平台默认 | 仅本地打开模式生效。 自定义打开命令；空格切分，含 `{file}` 替换否则追加为末参。平台默认：WSL `wslpath -w` + `cmd.exe /c start`，Linux `xdg-open`，macOS `open` |
 | `PI_GARDEN_SELECTOR_FULLTEXT` | `1` | `/garden` 选择器用 garden md 正文作全文搜索语料；`0` = 关闭（退回只搜 id/name/cwd） |
 | `PI_GARDEN_SELECTOR` | 自绘组件 | `builtin` = 退回 pi 官方 SessionSelectorComponent（对比/排查用；drvfs 上会卡） |
 
-## SSH 网页预览
+## SSH 客户端文件映射
 
-客户端以 `ssh -L 127.0.0.1:13322:127.0.0.1:13322 <host>` 连接。
-远程 `/gardener-open [lN]` 或 `index` 先按原流程生成最新 md，再输出独占一行的
-`http://localhost:13322/r<根目录摘要>/...`，由人类点击/复制到客户端浏览器。
-不启动远程浏览器，也不验证客户端是否已完成转发。Windows Chrome 访问 WSL localhost
-转发需客户端网络配置支持；终端不支持 URL 点击时复制即可。
+`/gardener-open [lN]` 和 `index` 先生成文件，再读取与 `garden/` 同级的 `settings.json`。
+`openMappings` 是顶层规则列表，与归档分组 `garden.pathMappings` 无关。示例：
 
-`src/preview.ts` 使用 Node HTTP + markdown-it，首次命令才监听 `127.0.0.1`。
-服务只读已注册 garden 根目录内的 `.md`；不列目录、不提供 jsonl，realpath 校验防路径
-越界（garden 根目录本身可以是软链）。无访问令牌，仅用于可信本机 / SSH 转发环境；
-任何能连接端口的人都可读取已注册根目录中的 md，不要转发监听到公共网络。
-响应包含 `X-Garden-Preview: 1`，错误正文以 `Garden preview:` 开头，便于辨认转发是否
-连接了正确服务；缺文件 404、无读取权限 403、渲染异常 500。HTML 原文关闭，嵌入图片不加载，
-CSP 禁用脚本与外部资源。相对 md 链接自动沿同一 URL 路径跳转；frontmatter 不显示。
-页面 no-store，每次刷新读最新 md；单文件上限 32MiB。
+```json
+{
+  "openMappings": [
+    { "host": "Machine-106", "client": ["192.0.2.5", "m105"], "from": "/Users/plato", "to": "Q:/" }
+  ]
+}
+```
 
-new/resume/fork 保留服务和已有链接；多个 pi 共用服务，首个成功绑定端口的 pi 是宿主，
-其他 pi 通过 `/_garden/health` 验证协议 `garden-preview-v2`，再通过 `/_garden/register`
-POST 注册真实 garden 根目录和目标 md。注册仅接受 JSON 和自定义协议头，拒绝浏览器
-Origin 请求；这是可信本机控制接口，不是认证边界，不应暴露到公共网络。
-根目录 ID 使用真实路径 SHA-256 的前 16 位，不依赖进程注册顺序，避免 r0 指向不同目录。
+- `host` 可省略，否则精确匹配服务端 Node `os.hostname()`。`client` 为单个字符串或非空数组。
+- 仅在 SSH 会话启用。优先尝试 `PI_CLIENT_MACHINE`，没有适用规则时再用 `SSH_CONNECTION`（缺失时 `SSH_CLIENT`）首字段。地址是服务端看到的直接来源，跳板机或 tmux 复用可能不代表当前终端。名称和地址只用于显示，不作为认证依据。
+- 每个身份内按 `from` 最长目录前缀匹配，同长度取首条。`from`、`to` 使用绝对路径（POSIX 或 Windows 盘符，不支持 UNC、`..` 或 `~`）。客户端自行挂载，服务端不探测目标是否存在。
+- 命中时文件名是 OSC 8 `file://` 超链接，终端需支持并允许打开本地文件。未命中提示来源和原始路径，不调用服务器打开器。普通本地会话忽略客户端名称。
+- `src/open-mappings.ts` 提供独立的 `readOpenMappings`、`mapOpenPath` 和 `sshOpenMessage`，不依赖 Garden 文档布局或 Pi UI。
 
-宿主 quit/reload 关闭 socket；借用者 quit/reload 不关闭宿主。任意 pi 下次 open 时
-重新尝试绑定端口，宿主不存在则接管；并发竞争以端口绑定为准，失败者验证并复用赢家。
-接管后只恢复再次注册过的根目录，同根目录文档原 URL 可重新使用。HTTP server unref，
-不阻止宿主进程退出；不产生后台进程。占用者不是兼容服务（含旧版 garden）时明确报错，
-不盲目复用，不自动换端口。网页预览不改 session 或 md 内容，
-因此不 bump GARDEN_VERSION。
+固定 IP 不需要修改 SSH 配置。可选的名称传递：在客户端 `~/.ssh/config` 对目标主机设置：
+
+```sshconfig
+Host m106
+    SetEnv PI_CLIENT_MACHINE=m105
+```
+
+或使用 `SendEnv PI_CLIENT_MACHINE` 并在启动 SSH 前导出该变量。两者都需要服务端 sshd 允许
+`AcceptEnv PI_CLIENT_MACHINE`，重新连接后生效。
 
 ## 行为细节
 

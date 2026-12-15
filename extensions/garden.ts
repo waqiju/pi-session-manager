@@ -20,7 +20,7 @@
  *                        extensions/garden-selector.ts 头注）
  *   /gardener-output   → 转换当前 session（all = 全量回填 sessions 树；
  *                        index = 重建当前项目目录的 index.md）
- *   /gardener-open [lN]→ 默认浏览器打开当前 session 的 garden md（打开前必定增量转换，
+ *   /gardener-open [lN]→ 打开当前 session 的 garden md（打开前必定增量转换，
  *                        以写路径返回的真实文件名定位；默认最高存在级别；
  *                        index = 重建并打开当前项目目录的 index.md）
  *
@@ -43,7 +43,7 @@ import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { avoidForeignBase, collectJobs, convertGroup, DEFAULT_LEVELS, parseLevels, pathsForFile, prepareGroup, processFile, type LevelName } from "../src/cli.ts";
 import { GARDEN_LEVELS, isGardenLevel, openFile, pickHighestLevelFile, type GardenLevel } from "../src/open.ts";
-import { GardenPreview, previewPort, useWebPreview } from "../src/preview.ts";
+import { sshOpenMessage } from "../src/open-mappings.ts";
 import { generateDirIndex, INDEX_FILE_NAME } from "../src/index-page.ts";
 import {
   archiveSessionFile,
@@ -113,17 +113,12 @@ export default function (pi: ExtensionAPI) {
 
   let lastConvertAt = 0;
   let lastErrorMsg = "";
-  let preview: GardenPreview | undefined;
 
-  /** Shared by document and index open; no browser launch in SSH/web mode. */
   async function openTarget(file: string, gardenRoot: string, ctx: ExtensionContext): Promise<void> {
     try {
-      if (useWebPreview(process.env)) {
-        const port = previewPort(process.env);
-        if (preview && preview.port !== port) { await preview.close(); preview = undefined; }
-        preview ??= new GardenPreview(port);
-        const url = await preview.urlFor(gardenRoot, file);
-        notify(ctx, `gardener-open: ${path.basename(file)}\n${url}\n在 SSH 客户端浏览器打开；需 ssh -L 127.0.0.1:${port}:127.0.0.1:${port} <host>（宿主 pi 退出 / reload 后暂停；任意 pi 再次 open 可恢复）`, "info");
+      const remote = sshOpenMessage(file, path.join(path.dirname(gardenRoot), "settings.json"));
+      if (remote) {
+        notify(ctx, `gardener-open: ${remote.text}`, remote.mapped ? "info" : "warning");
       } else {
         const r = await openFile(file, process.env);
         notify(ctx, r.ok ? `gardener-open: 已打开 ${path.basename(file)}` : `gardener-open 失败: ${r.detail}`, r.ok ? "info" : "warning");
@@ -165,13 +160,8 @@ export default function (pi: ExtensionAPI) {
     convertCurrent(ctx);
   });
 
-  pi.on("session_shutdown", async (event, ctx) => {
+  pi.on("session_shutdown", async (_event, ctx) => {
     convertCurrent(ctx);
-    // new/resume/fork retain URLs; reload replaces the extension and must release its socket.
-    if (event.reason === "quit" || event.reason === "reload") {
-      await preview?.close();
-      preview = undefined;
-    }
   });
 
   pi.on("session_info_changed", async (_event, ctx) => {
@@ -248,7 +238,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.registerCommand("gardener-open", {
-    description: `打开当前 session 的 garden md（SSH 下输出网页预览 URL；先增量转换；可选 ${GARDEN_LEVELS.join("/")}；index = 重建并打开目录索引）`,
+    description: `打开当前 session 的 garden md（SSH 下显示客户端文件链接；先增量转换；可选 ${GARDEN_LEVELS.join("/")}；index = 重建并打开目录索引）`,
     handler: async (args, ctx) => {
       const levelArg = args.trim();
       if (levelArg === "index") {

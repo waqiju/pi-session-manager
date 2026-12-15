@@ -1,7 +1,7 @@
 # 系统地图（garden 全景）
 
 garden 的转换核心是单向的：pi 的 session jsonl → garden md，可重复运行（幂等 + 增量）。
-SSH 网页预览另提供进程内按需只读 HTTP 服务，无独立守护进程。
+SSH 下按客户端挂载路径输出 OSC 8 文件链接，无需后台服务。
 
 ## 全景
 
@@ -61,7 +61,7 @@ PSM 1.0 另提供后台 RPC worker 与文件交互入口，数据独立于传统
 | `src/reverse-sync.ts` | 反向同步：人工编辑的 index.md（换父缩进 / to-delete / to-archive）对账并应用回 sessions；见 [reverse-sync](reverse-sync.md) |
 | `src/format.ts` | 会话展示格式化（nodeLabel / formatSizeLabel / formatDate），index.md 与子树复制共用 |
 | `src/textwidth.ts` | CLI/插件共用的列宽与截断入口；复用 `src/vendor/pi-text/` 中带来源和许可证的上游快照，无 pi 运行时依赖；纯文本输出不引入 ANSI |
-| `src/preview.ts` | SSH 网页预览：模式/端口配置、进程内 HTTP 服务、Markdown HTML 渲染、路径校验 |
+| `src/open-mappings.ts` | 顶层 `openMappings` 规则、SSH 客户端识别和 OSC 8 文件链接 |
 | `src/open.ts` | gardener-open：级别选择、平台检测、打开命令 |
 | `src/path-mappings.ts` | 解析 `garden.pathMappings`，按原始 cwd 最长前缀映射 Garden 分组 |
 | `src/cli.ts` | 参数、目录扫描、命名计划、旧文件清理、增量判断、写盘 |

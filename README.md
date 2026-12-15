@@ -77,7 +77,6 @@ JS 可以定制模型、thinking、group、资源和附加系统提示：`inheri
 
 ```bash
 # 要求：Node.js >= 22.19（原生 type-stripping，无构建）
-npm install --ignore-scripts --legacy-peer-deps # 安装网页预览依赖；不另装 pi peer
 node src/cli.ts                    # ~/.pi/agent/sessions → ~/.pi/agent/garden
 node src/cli.ts <sessions目录>     # 输出到其同级 garden/
 node src/cli.ts <xxx.jsonl>        # 单文件模式
@@ -118,33 +117,25 @@ pi install https://github.com/waqiju/pi-session-manager   # git package
 自绘组件零 realpathSync + 数据源只读 garden md 产物，drvfs 上秒开——内建组件因
 canonicalizePath 会卡 ~22s；`PI_GARDEN_SELECTOR=builtin` 可回退官方组件）、
 `/gardener-output`（转换当前 session，`all` 全量回填，`index` 重建目录索引）、
-`/gardener-open [lN]`（浏览器打开 md；`index` 重建并打开目录索引）。
+`/gardener-open [lN]`（打开 md；`index` 重建并打开目录索引）。
 触发点与 `PI_GARDEN*` 环境变量配置见 [extension 参考](wiki/internals/reference/extension.md)。
 
-## SSH 网页预览
+## SSH 客户端打开文件
 
-从 Windows / WSL SSH 到 Mac 运行 pi 时，连接时添加转发：
+例如 Windows 已把 Mac 的 `/Users/plato` 挂载到 `Q:/`。在 Mac 的 `~/.pi/agent/settings.json`
+顶层添加规则，替换示例 SSH 来源 IP 和服务端主机名：
 
-```bash
-ssh -L 127.0.0.1:13322:127.0.0.1:13322 mac-host
+```json
+{
+  "openMappings": [
+    { "host": "Machine-106", "client": ["192.0.2.5", "m105"], "from": "/Users/plato", "to": "Q:/" }
+  ]
+}
 ```
 
-远程执行 `/gardener-open [lN]` 或 `/gardener-open index`，检测到
-`SSH_CONNECTION` / `SSH_CLIENT` 后不启动远程浏览器，而是在 pi 提示中输出
-`http://localhost:13322/...`。手动点击/复制到客户端 Chrome 即可，无需同步 md。
-Windows 浏览器访问 WSL 的 localhost 转发需 WSL 网络配置支持。
-
-预览服务首次打开时按需启动，运行在 pi 进程内，仅监听 `127.0.0.1`，只读 garden
-Markdown，无访问令牌（仅用于可信本机 / SSH 转发环境，任何能访问该端口的人都可读取已注册 garden 根目录的 md）；索引相对链接可直接跳转。页面无外部资源、无脚本，刷新读取
-最新文件。多个 pi 共用同一端口：首个 open 的 pi 托管服务，其他进程验证协议后复用；
-借用者退出不影响服务。宿主退出 / `/reload` 后服务暂停，任意 pi 再次 open 会启动新服务；
-文档根目录 URL 使用真实路径的稳定摘要，不再使用进程内 r0 编号，重新打开后可恢复原链接
-（其他根目录需各自再次 open 注册）。不产生独立后台进程。
-没有客户端助手或独立守护程序；URL 是否可点击取决于终端。
-
-- `PI_GARDEN_OPEN_MODE=auto|web|local`：默认 auto；tmux 检测不准时用 web/local 覆盖。
-- `PI_GARDEN_PREVIEW_PORT=13322`：同版 garden 自动共用；被其他程序或旧版占用时明确报错；改端口后同时调整 SSH `-L`。
-- 非 SSH 默认仍走本地打开器；`PI_GARDEN_OPEN_CMD` 只作用于 local 模式。
+`/gardener-open`、指定级别和 `index` 都显示可点击的文件名（OSC 8 `file:///Q:/...`）。
+终端须允许本地文件链接；无需端口转发。未匹配时显示原始路径，不在远程启动应用。
+固定 IP 无需额外配置；也可通过 SSH 传入 `PI_CLIENT_MACHINE`。非 SSH 仍使用本地打开器。
 
 详细配置见 [extension 参考](wiki/internals/reference/extension.md)。
 
