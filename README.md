@@ -86,6 +86,24 @@ node src/cli.ts <xxx.jsonl>        # 单文件模式
 `npm link` 之后可直接用 `garden` 命令。增量转换：源文件更新或渲染逻辑版本变化时
 才重新生成。
 
+## Garden 跨机器路径映射（可选）
+
+在各机器的 `~/.pi/agent/settings.json`（与 `sessions/` 同级）加入相同的配置，列出**所有**机器的根路径：
+
+```json
+{
+  "garden": {
+    "pathMappings": {
+      "1_Workspace": ["D:/1_Workspace", "/mnt/d/1_Workspace", "/Users/plato/Developer"]
+    }
+  }
+}
+```
+
+例如三个根下的 `team/api` 都输出到 `garden/--1_Workspace-team-api--/`，共用编号、索引和 `/garden` 当前项目列表。按原始 session `cwd` 匹配完整目录前缀，最长者优先，保留子路径与大小写；未匹配时沿用原目录。不要求根路径在本机存在，不移动或链接 sessions。
+
+修改规则后，先确认没有待回写的 `index.md` 编辑，再清空旧 `garden/` 并运行 `garden` 全量生成。详见 [路径规则](wiki/internals/reference/extension.md#gardenpathmappings)。
+
 ## pi 扩展（自动转换）
 
 本仓库同时是 pi package（`extensions/garden.ts`），装入 pi 后在会话生命周期内自动转换

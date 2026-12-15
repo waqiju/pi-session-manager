@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, realpathSync, readSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, readSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -7,7 +7,8 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { generateDirIndex, INDEX_FILE_NAME } from "./index-page.ts";
 import { extractNamingInfo, planBaseNames } from "./naming.ts";
-import { parseSessionFile } from "./parser.ts";
+import { gardenSub, mappedProject, readPathMappings } from "./path-mappings.ts";
+import { parseSessionFile, parseSessionText } from "./parser.ts";
 import type { ParsedSession } from "./parser.ts";
 import { renderL0 } from "./render/l0.ts";
 import { renderL1 } from "./render/l1.ts";
@@ -55,44 +56,68 @@ export function parseLevels(raw: string | undefined): LevelName[] | undefined {
 
 interface Job {
   src: string;
-  /** sessions 下的子目录名（--cwd-- 形式），用于镜像输出结构 */
+  /** Logical output directory, not necessarily the source directory. */
   sub: string;
 }
 
-/** 单文件路径推导：<root>/sessions/<sub>/<file>.jsonl → { sub, outRoot: <root>/garden }（纯推导，不校验布局） */
-export function pathsForFile(src: string): { sub: string; outRoot: string } {
-  const sub = path.basename(path.dirname(src));
-  const sessionsRoot = path.dirname(path.dirname(src));
-  return { sub, outRoot: path.join(path.dirname(sessionsRoot), "garden") };
+function sessionHeader(src: string): SessionHeader | null {
+  const head = readHead(src, 16384);
+  const header = parseSessionText(head.split("\n", 1)[0]).header;
+  // An unusually long header may have been cut in the middle of a JSON value.
+  return header || !head || head.includes("\n") ? header : parseSessionFile(src).header;
 }
 
+export function pathsForFile(src: string): { sub: string; outRoot: string } {
+  const sessionsRoot = path.dirname(path.dirname(src));
+  const mappings = readPathMappings(sessionsRoot);
+  const project = mappings.length ? mappedProject(sessionHeader(src)?.cwd, mappings) : undefined;
+  return { sub: gardenSub(project, path.basename(path.dirname(src))), outRoot: path.join(path.dirname(sessionsRoot), "garden") };
+}
+
+/** Resolve the logical group before numbering, including siblings from other physical roots. */
 export function collectJobs(input: string): { jobs: Job[]; target: string | null; defaultOut: string } {
-  const st = statSync(input);
-  if (st.isFile()) {
-    // .../sessions/<sub>/<file>.jsonl → garden 与 sessions 同级
-    // 单文件模式：编号依赖同目录全部 session 的排序，兄弟 .jsonl 纳入编号计划（但不写输出）
-    const { sub, outRoot } = pathsForFile(input);
-    const dir = path.dirname(input);
-    const jobs: Job[] = [];
-    for (const f of readdirSync(dir)) {
-      if (f.endsWith(".jsonl")) jobs.push({ src: path.join(dir, f), sub });
-    }
-    jobs.sort((a, b) => a.src.localeCompare(b.src));
-    return { jobs, target: input, defaultOut: outRoot };
-  }
+  const target = statSync(input).isFile() ? input : null;
+  const root = target ? path.dirname(path.dirname(input)) : input;
+  const mappings = readPathMappings(root);
+  const targetProject = target && mappings.length ? mappedProject(sessionHeader(target)?.cwd, mappings) : undefined;
+  const targetSub = target ? gardenSub(targetProject, path.basename(path.dirname(target))) : undefined;
   const jobs: Job[] = [];
-  for (const d of readdirSync(input, { withFileTypes: true })) {
-    if (d.isDirectory()) {
-      const subDir = path.join(input, d.name);
-      for (const f of readdirSync(subDir)) {
-        if (f.endsWith(".jsonl")) jobs.push({ src: path.join(subDir, f), sub: d.name });
+  const projects = new Map<string, string>();
+  const sources = new Map<string, Job>();
+  function add(src: string, physical: string) {
+    if (!src.endsWith(".jsonl")) return;
+    const header = physical && mappings.length ? sessionHeader(src) : null;
+    const project = mappedProject(header?.cwd, mappings);
+    const sub = gardenSub(project, physical);
+    if (targetSub !== undefined && sub !== targetSub) return;
+    // Pi's flat encoding cannot distinguish a/b from a-b. Never silently merge them.
+    const identity = project ?? `/${physical}`;
+    if (projects.has(sub) && projects.get(sub) !== identity) throw new Error(`Garden 目录冲突: ${projects.get(sub)} 与 ${identity} → ${sub}`);
+    projects.set(sub, identity);
+    const job = { src, sub };
+    if (project && header?.id) {
+      const key = JSON.stringify([sub, header.id]);
+      const previous = sources.get(key);
+      if (previous) {
+        if (!readFileSync(previous.src).equals(readFileSync(src))) throw new Error(`Session ID 冲突: ${previous.src} 与 ${src}`);
+        if (src === target) previous.src = src;
+        return;
       }
-    } else if (d.name.endsWith(".jsonl")) {
-      jobs.push({ src: path.join(input, d.name), sub: "" });
+      sources.set(key, job);
     }
+    jobs.push(job);
+  }
+  function scan(sub: string) {
+    const dir = path.join(root, sub);
+    for (const file of readdirSync(dir)) add(path.join(dir, file), sub);
+  }
+  if (target && !targetProject) scan(path.basename(path.dirname(target)));
+  else for (const d of readdirSync(root, { withFileTypes: true })) {
+    if (d.isDirectory()) scan(d.name);
+    else if (d.isFile()) add(path.join(root, d.name), "");
   }
   jobs.sort((a, b) => a.src.localeCompare(b.src));
-  return { jobs, target: null, defaultOut: path.join(path.dirname(input), "garden") };
+  return { jobs, target, defaultOut: path.join(path.dirname(root), "garden") };
 }
 
 /**
@@ -101,11 +126,12 @@ export function collectJobs(input: string): { jobs: Job[]; target: string | null
  * 见 extensions/garden.ts convertSessionFile），不查 session_id 会把别人的文件当“最新”而跳过，
  * 被撞的 session 永远恢复不了（2026-09-15 实例）。
  */
-export function isUpToDate(outPath: string, srcMtime: number, sessionId?: string): boolean {
+export function isUpToDate(outPath: string, srcMtime: number, sessionId?: string, sourceName?: string): boolean {
   if (!existsSync(outPath)) return false;
   if (statSync(outPath).mtimeMs < srcMtime) return false;
   const head = readHead(outPath);
   if (sessionId !== undefined && !head.includes(`session_id: ${JSON.stringify(sessionId)}`)) return false;
+  if (sourceName !== undefined && !head.includes(`source: ${JSON.stringify(sourceName)}`)) return false;
   return head.includes(`version: ${JSON.stringify(GARDEN_VERSION)}`);
 }
 
@@ -138,7 +164,7 @@ export function prepareGroup(jobs: Job[], onError: (job: Job, err: Error) => voi
 const OUT_FILE_RE = /\.l\d+\.md$/;
 
 /** 读文件前 2KB（frontmatter 的 session_id 在开头几行，不读全文件） */
-function readHead(filePath: string): string {
+function readHead(filePath: string, size = 2048): string {
   let fd: number;
   try {
     fd = openSync(filePath, "r");
@@ -146,7 +172,7 @@ function readHead(filePath: string): string {
     return "";
   }
   try {
-    const buf = Buffer.alloc(2048);
+    const buf = Buffer.alloc(size);
     return buf.toString("utf8", 0, readSync(fd, buf, 0, buf.length, 0));
   } catch {
     return "";
@@ -239,17 +265,12 @@ export function runSync(
   outRoot: string,
   levels: readonly LevelName[],
   dryRun: boolean,
+  jobs = collectJobs(input).jobs,
 ): { updated: number; fresh: number; failed: number; removed: number } {
-  const { jobs } = collectJobs(input);
   const levelSet = new Set<string>(levels);
 
   // 1. 收集所有 session_id + 正常增量转换
-  const groups = new Map<string, Job[]>();
-  for (const job of jobs) {
-    const list = groups.get(job.sub) ?? [];
-    list.push(job);
-    groups.set(job.sub, list);
-  }
+  const groups = Map.groupBy(jobs, job => job.sub);
   const validIds = new Set<string>();
   const fullIndex = new Map<string, string[]>(); // syncCleanup 用：合并所有子目录的索引副本
   let updated = 0, fresh = 0, failed = 0;
@@ -295,15 +316,18 @@ export function runSync(
 export function processFile(p: Prepared, outDir: string, levels: readonly LevelName[] = DEFAULT_LEVELS): { written: string[]; skipped: string[] } {
   const written: string[] = [];
   const skipped: string[] = [];
+  const physical = path.basename(path.dirname(p.job.src));
+  const file = path.basename(p.job.src);
+  const sourceName = p.job.sub && p.job.sub !== physical ? `${physical}/${file}` : file;
   for (const { name, render } of LEVELS) {
     if (!levels.includes(name)) continue;
     const outPath = path.join(outDir, `${p.base}.${name}.md`);
-    if (isUpToDate(outPath, p.srcMtime, p.id)) {
+    if (isUpToDate(outPath, p.srcMtime, p.id, sourceName)) {
       skipped.push(name);
       continue;
     }
     mkdirSync(outDir, { recursive: true });
-    writeFileSync(outPath, render(p.parsed.header, p.parsed.entries, { sourceName: path.basename(p.job.src) }));
+    writeFileSync(outPath, render(p.parsed.header, p.parsed.entries, { sourceName }));
     written.push(name);
   }
   return { written, skipped };
@@ -450,7 +474,7 @@ async function main(): Promise<void> {
   if (values.index) {
     if (values.sync) { console.error("--index 与 --sync 不能同用"); process.exit(1); }
     // 索引对象是 garden 侧产物：单文件 → 对应项目目录；目录 → 全部现有项目目录
-    const dirs = target ? [path.join(outRoot, path.basename(path.dirname(target)))] : existingGardenDirs(outRoot);
+    const dirs = target ? [path.join(outRoot, pathsForFile(target).sub)] : existingGardenDirs(outRoot);
     console.log(`garden --index: ${dirs.length} 个目录 → ${outRoot}`);
     const n = await refreshIndexes(dirs, outRoot);
     console.log(`完成: ${n} 个 index.md${n < dirs.length ? `，${dirs.length - n} 个目录无会话产物` : ""}`);
@@ -460,7 +484,7 @@ async function main(): Promise<void> {
   if (values.sync) {
     if (target) { console.error("--sync 不支持单文件模式，请使用目录路径"); process.exit(1); }
     console.log(`garden sync: ${jobs.length} 个 session → ${outRoot}（级别 ${levels.join(",")}）${dryRun ? " (dry-run)" : ""}`);
-    const { updated, fresh, failed, removed } = runSync(input, outRoot, levels, dryRun);
+    const { updated, fresh, failed, removed } = runSync(input, outRoot, levels, dryRun, jobs);
     // 同步是全量对账：重建所有现有项目目录的索引（含 jsonl 已删的归档目录；dry-run 不动盘）
     if (!dryRun) await refreshIndexes(existingGardenDirs(outRoot), outRoot);
     console.log(`完成: ${updated} 更新, ${fresh} 已是最新${removed ? `, ${dryRun ? "将删除" : "清理"} ${removed} 个文件` : ""}${failed ? `, ${failed} 失败` : ""}`);
@@ -471,12 +495,7 @@ async function main(): Promise<void> {
   console.log(`garden: ${target ? 1 : jobs.length} 个 session → ${outRoot}（级别 ${levels.join(",")}）`);
 
   // 编号是同目录内的全局属性 → 按子目录分组，组内统一解析 + 命名计划
-  const groups = new Map<string, Job[]>();
-  for (const job of jobs) {
-    const list = groups.get(job.sub) ?? [];
-    list.push(job);
-    groups.set(job.sub, list);
-  }
+  const groups = Map.groupBy(jobs, job => job.sub);
 
   let updated = 0;
   let fresh = 0;

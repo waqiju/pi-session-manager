@@ -1,10 +1,10 @@
 import type { Entry, SessionHeader, Usage } from "../types.ts";
 
 /** 生成器版本：行为变更时 bump，增量判断会检测到不一致并全量重生成 */
-export const GARDEN_VERSION = "0.7.5";
+export const GARDEN_VERSION = "0.8.0";
 
 export interface RenderOptions {
-  /** 源文件名（xxx.jsonl），写入 frontmatter */
+  /** 源文件名或物理分组/文件名，写入 frontmatter */
   sourceName?: string;
 }
 

@@ -57,8 +57,8 @@
 
 | 导出 | 说明 |
 |------|------|
-| `collectJobs(input) => { jobs, defaultOut }` | 扫描 sessions 目录 |
-| `pathsForFile(src) => { sub, outRoot }` | 单文件路径推导：`.../sessions/<sub>/<file>.jsonl` → `<root>/garden`（纯推导，不校验布局） |
+| `collectJobs(input) => { jobs, target, defaultOut }` | 扫描 sessions 目录 |
+| `pathsForFile(src) => { sub, outRoot }` | 单文件路径推导：`.../sessions/<sub>/<file>.jsonl` → `<root>/garden`（按配置映射 sub，不校验布局） |
 | `processFile(prepared, outDir, levels?) => { written, skipped }` | 渲染并写出单个 session 的级别文件（含增量判断）；`levels` 缺省 `DEFAULT_LEVELS` |
 | `DEFAULT_LEVELS` / `parseLevels(raw)` | 默认导出级别 `["l1","l3"]`；解析 `"l1,l3"` 形式（非法项忽略，全非法 → `undefined` 回退默认） |
 | `isUpToDate(outPath, srcMtime) => boolean` | mtime + 版本标记双重判断 |
@@ -92,7 +92,7 @@
 | `extractFirstUserMessage(body) => string \| undefined` | 首个 `## 🙋 User` 小节正文（上限 300 字符） |
 | `stripFrontmatter(text) => string` | 剥掉 md 开头的 yaml frontmatter |
 | `collectMdFiles` / `collectSubdirs` / `gardenDirForSessionDir` / `gardenRootForSessionDir` | 目录扫描与路径推导 |
-| `SessionListItem` | 选择器数据形状；jsonl 路径由 `<sessionsRoot>/<sub>/<frontmatter source>` 重建；附带 `mdDir`/`mdBase`（删除时清产物用）；`firstMessage` 空时兜底 `"(no messages)"` |
+| `SessionListItem` | 选择器数据形状；jsonl 路径由 `<sessionsRoot>/<物理分组>/<文件名>` 重建；附带 `mdDir`/`mdBase`（删除时清产物用）；`firstMessage` 空时兜底 `"(no messages)"` |
 
 ## session-tree.ts（选择器纯逻辑：fork 树 + 搜索）
 

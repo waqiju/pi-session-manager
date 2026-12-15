@@ -54,7 +54,6 @@ import {
   type ReverseSyncPlan,
 } from "../src/reverse-sync.ts";
 import { gardenDirForSessionDir, gardenRootForSessionDir, listAllSessions, listProjectSessions } from "../src/session-list.ts";
-import { applyPathMerge, preparePathMerge, type PathMergePlan } from "../src/path-merge.ts";
 import { transplantSession } from "../src/transplant.ts";
 import { copyToClipboard } from "./garden-clipboard.ts";
 import { deleteGardenOutputs, deleteSessionFile } from "./garden-files.ts";
@@ -201,15 +200,7 @@ export default function (pi: ExtensionAPI) {
           return;
         }
         const { jobs, defaultOut } = collectJobs(sessionsDir);
-        // 编号是同目录内的全局属性 → 按子目录分组走 convertGroup（组内编号计划 + 旧命名清理），
-        // 与 CLI 目录模式同路径；曾有的两个 bug：全量 prepareGroup 跨子目录编号错乱、
-        // 不清旧命名文件（编号撞车残留永远留着）
-        const groups = new Map<string, typeof jobs>();
-        for (const job of jobs) {
-          const list = groups.get(job.sub) ?? [];
-          list.push(job);
-          groups.set(job.sub, list);
-        }
+        const groups = Map.groupBy(jobs, job => job.sub);
         let updated = 0;
         let failed = 0;
         let removed = 0;
@@ -246,7 +237,7 @@ export default function (pi: ExtensionAPI) {
 
   /** 重建当前 session 所属 garden 项目目录的 index.md 并 notify；返回生成结果（无产物 → null） */
   async function rebuildCurrentDirIndex(ctx: ExtensionContext) {
-    const dir = gardenDirForSessionDir(ctx.sessionManager.getSessionDir());
+    const dir = gardenDirForSessionDir(ctx.sessionManager.getSessionDir(), ctx.cwd);
     const r = await generateDirIndex(dir);
     notify(
       ctx,
@@ -311,7 +302,7 @@ export default function (pi: ExtensionAPI) {
         return;
       }
       const sessionDir = ctx.sessionManager.getSessionDir();
-      const gardenDir = gardenDirForSessionDir(sessionDir);
+      const gardenDir = gardenDirForSessionDir(sessionDir, ctx.cwd);
       const gardenRoot = gardenRootForSessionDir(sessionDir);
       const currentFile = ctx.sessionManager.getSessionFile();
       const loadCurrent = (onProgress: (loaded: number, total: number) => void) =>
@@ -404,38 +395,6 @@ export default function (pi: ExtensionAPI) {
           return { ok: true as const, message };
         },
       };
-      let pendingPathMerge: PathMergePlan | null = null;
-      const pathMerge = {
-        prepare: async () => {
-          pendingPathMerge = null;
-          if (!ctx.isIdle()) throw new Error("请等待当前 Pi 空闲后再合并");
-          const plan = preparePathMerge(ctx.cwd, sessionDir);
-          if (!plan) return null;
-          pendingPathMerge = plan;
-          return [
-            `当前目录: ${ctx.cwd}`,
-            `比较路径: ${plan.key}`,
-            ...plan.members.map((m) => `${m.sub === plan.keeper ? "保留" : "链接"}: ${m.cwd} [${m.platform}]`),
-            "合并 sessions + garden；保留原目录备份；不改历史路径。",
-            ".mono 目录不迁移，成功后删除旧元数据，由 Mono 自动重建。",
-            "sessions 同名不同内容仍阻止合并；garden 冲突保留修改时间较新的文件并警告。",
-            "请确认其他 Pi/机器已停止写入，且文件同步已完成并暂停。",
-          ];
-        },
-        apply: async () => {
-          const plan = pendingPathMerge;
-          pendingPathMerge = null;
-          if (!plan) throw new Error("请重新检测目录");
-          if (!ctx.isIdle()) throw new Error("请等待当前 Pi 空闲后再合并");
-          const backups = applyPathMerge(plan);
-          for (const root of plan.roots) {
-            for (const warning of root.warnings) notify(ctx, warning, "warning");
-          }
-          const message = `目录合并完成；备份: ${backups.join(", ")}`;
-          notify(ctx, message, "info");
-          return "目录合并完成，列表已刷新；备份路径见通知";
-        },
-      };
       if ((process.env.PI_GARDEN_SELECTOR ?? "").trim() === "builtin") {
         // 回退：pi 官方组件（内部 canonicalizePath 在 drvfs 上会卡 ~22s，仅用于对比/排查）。
         // 动态 import：仅在此分支才加载 pi 包（保持本文件可被零依赖测试）
@@ -471,7 +430,6 @@ export default function (pi: ExtensionAPI) {
                 void ctx.newSession({ parentSession: item.path });
               },
               copyToClipboard,
-              pathMerge,
               reverseSync,
               transplant: async (source, parent) => {
                 await transplantSession(sessionDir, gardenDir, source, parent, () => ctx.isIdle());
@@ -484,7 +442,7 @@ export default function (pi: ExtensionAPI) {
                   }
                   // Keep the existing sequence number and refresh even non-default levels:
                   // the selector always reads the highest one, regardless of current config.
-                  const [one] = prepareGroup([{ src: source.path, sub: path.basename(sessionDir) }], (_, e) => { throw e; });
+                  const [one] = prepareGroup([{ src: source.path, sub: path.basename(gardenDir) }], (_, e) => { throw e; });
                   const levels = GARDEN_LEVELS.filter(l => existsSync(path.join(gardenDir, `${source.mdBase}.${l}.md`)));
                   if (!one || one.id !== source.id || !levels.length || avoidForeignBase(gardenDir, source.mdBase, source.id) !== source.mdBase) {
                     throw new Error("导出目标变化");

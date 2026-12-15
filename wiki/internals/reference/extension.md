@@ -94,10 +94,10 @@ Garden，而不是先滚动聊天记录。不改成 overlay，也不全局禁用
 只读 garden 产物，不再读 jsonl（假设转换常驻、产物最新）：
 
 - 每个 base 取最优级别（l3 > l2 > l1 > l0，与默认导出级别对齐），一次有界读（正文上限 1MB，仅 frontmatter 时 4KB）；
-  frontmatter 提供 id / cwd / started / ended / name / messages 计数 / `source`（jsonl 文件名）
+  frontmatter 提供 id / cwd / started / ended / name / messages 计数 / `source`（文件名或物理分组/文件名）
   / `parent_session`（fork 链）；正文提供 firstMessage（首个 `## 🙋 User` 小节）与
   allMessagesText（全文搜索语料，`PI_GARDEN_SELECTOR_FULLTEXT=0` 关闭）。
-- jsonl 路径由 `<sessionsRoot>/<sub>/<source>` 重建；选中时才 `existsSync` 校验
+- jsonl 路径由 `<sessionsRoot>/<物理分组>/<文件名>` 重建；选中时才 `existsSync` 校验
   （列表期不查，315 次 syscall ≈7s 不值得）；jsonl 已删 → notify（md 归档仍在）。
 - 无 `source` 字段的旧版产物跳过——升级后跑一次 `/gardener-output all` 回填即全量出现。
 - 同 session 多份产物（改名/重编号残留）去重：新命名风格优先，同风格取 mtime 新者。
@@ -149,7 +149,7 @@ KeybindingsManager 不认扩展自定义 action（用户 keybindings.json 无法
   同级名称首字保持对齐，标记不占名称前的缩进位置。
 - 折叠快捷键默认不占底部提示空间，仅在 Ctrl+H 展开的完整帮助中显示。
 - 默认全部展开；本次打开内保留嵌套折叠状态，切 scope、搜索、改名和重载不会重置；
-  关闭后不持久化。标识使用 jsonl basename，兼容目录别名。
+  关闭后不持久化。标识使用 jsonl basename。
 - 搜索始终覆盖全部会话，结果平铺且不执行折叠；退出搜索只展开选中结果的祖先路径，
   其余折叠状态保留。上下移动/翻页只访问可见行。
 - 首次加载完成选中当前会话并滚动可见；不存在则第一条。后续刷新不重复定位；
@@ -164,45 +164,19 @@ KeybindingsManager 不认扩展自定义 action（用户 keybindings.json 无法
 
 ### 隐藏帮助（Ctrl+H）
 
-列表态按 Ctrl+H 在底部展开全部选择器操作说明（包括 Alt+M 与 Ctrl+H），再按收起。
+列表态按 Ctrl+H 在底部展开全部选择器操作说明（包括 Ctrl+H），再按收起。
 默认不显示这两个隐藏快捷键；帮助按终端宽度换行，展开时减少会话列表行数。
 重命名/确认/合并忙碌态不接管帮助键。传统终端若 Backspace 发送 `0x08`，与 Ctrl+H
 无法区分，会触发帮助；发送 DEL (`0x7f`) 的 Backspace 不受影响。
 
-### 隐藏的当前目录合并（Alt+M）
+### garden.pathMappings
 
-仅自绘选择器的 Current scope 支持；默认不显示快捷键提示或菜单项，Ctrl+H 展开后可见。
-Alt+M 的 M 表示 Merge；支持 ESC+m、Kitty CSI-u、modifyOtherKeys 编码。
-Mac 终端需将 Option 配置为 Alt/Meta。旧 Ctrl+L 不再绑定。
-按键后以 `ctx.cwd` 为锚点，检查标准 sessions/garden 分组中属于当前目录的路径候选，
-不提供全局冲突列表，也不对其他项目执行操作。不引入 Project ID 或映射配置。
+CLI 和扩展都读取 `sessions/` 同级的 `settings.json`。`garden.pathMappings` 是「逻辑前缀 → 等价的绝对根目录数组」，例如 `{"Work":["D:/dev","/Users/me/Projects"]}`。各机器使用同一份规则；不读取或验证异机工程目录。
 
-- Windows 剥离 `X:/`，WSL 剥离 `/mnt/<盘符>/`，Mac 剥离 `/Users/<用户>/`
-  或 `/Volumes/<卷名>/`；统一分隔符但保留大小写。其余路径不猜测。
-- 编码目录名只作预筛选；从 JSONL header 或 Markdown frontmatter 读取原 cwd 验证，
-  避免 `a-b` 与 `a/b` 编码碰撞。当前目录尚未建立也可创建别名。
-- 保留实体目录优先级 WSL > Windows > Mac。同优先级多个首选目录时保守拒绝，
-  不增加二级选择器。已指向同一保留目录的组无需操作。
-- 确认页展示当前目录、候选及保留者；Enter 执行、Esc 取消。只允许当前 Pi 空闲时执行。
-  **其他 Pi/机器必须停止写入，文件同步完成后暂停同步**；无法自动锁住远端进程。
-- 同时处理 sessions/garden；同名同内容去重。sessions 同名不同内容仍拒绝整组；
-  garden 同名不同内容（包括 `index.md`）按文件修改时间 mtime 保留较新版本并输出 warning，
-  时间相同时按 WSL > Windows > Mac 优先级保留。未选中的版本仍保留在原目录备份中。
-  garden 的 mtime 纳入确认快照，确认后修改时间变化也要求重新检测。
-  唯一目录例外是 `.mono/`：不复制、不比较其中元数据，整组提交成功后删除备份中的旧
-  `.mono/`，由 Mono 在新目录自动重建；提交失败回滚时保留原元数据。
-  其他嵌套目录（包括隐藏目录）、所有文件级软链接（包括 `.mono` 链接）、
-  指向分组根外的目录链接仍不支持。
-- 先复制校验与探测目录软链接权限，再复核确认时的快照，最后同步提交重命名/链接。
-  来源目录保留在各根目录 `.path-merge-<uuid>/`，通知输出备份路径；失败尝试回滚，
-  暂存/备份不自动删除。Windows 无创建 symlink 权限则报错，不回退 junction。
-- 原目录入口保持可访问，当前进程后续按原文件路径继续写入。历史 cwd/parentSession
-  不改写，不保证内建 `/resume` 的跨平台父路径识别。合并后刷新 Current 并失效 All 缓存；
-  All 按 session UUID 去重，当前会话删除保护兼容目录别名。
-- `index.md` 不在本操作中重建（可能有待反向同步的人工作业）；确认无待处理编辑后可运行
-  `/gardener-output index` 重建。跨平台链接仍需同步工具支持，功能不替代数据同步。
-
-实现：`src/path-merge.ts`；测试：`test/path-merge.test.ts` 与选择器/扩展集成测试。
+- `src/path-mappings.ts` 统一斜线和 Windows 盘符，按目录边界匹配最长根路径；保留相对路径大小写。根本身也可映射。相同根不能归属多个分组。
+- `src/cli.ts` 逐文件读取 JSONL header 的原始 `cwd`，例如 `D:\dev\team\api` → `Work/team/api` → `--Work-team-api--`。不从有损的目录编码反推 cwd。未配置或未命中时仍镜像原目录。
+- 批量转换先按逻辑目录分组，再统一编号、清理和生成索引。组内相同 ID 且内容相同只计一次，内容不同或逻辑路径扁平化冲突（如 `a-b` 与 `a/b`）则在写入前报错。
+- Current 按当前 cwd 查找逻辑目录；读取条目时 `source` 定位原始 JSONL，父会话按文件名关联到组内实际路径。映射不修改原始 `cwd`、sessions 目录或 Pi 的 `/resume`。更改规则后清空 Garden 并全量重建，不自动迁移。
 
 ### 实测（本机 drvfs，315 session）
 

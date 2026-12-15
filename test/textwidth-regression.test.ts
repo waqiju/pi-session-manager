@@ -76,7 +76,6 @@ test("all selector states fit narrow and resized terminals with Unicode and ANSI
     state.queryError = "⚡".repeat(300); check();
     state.confirmingDelete = item; check(); state.confirmingDelete = null;
     state.confirmingReverseSync = { reparents: 1, deletes: 2, archives: 3 }; check();
-    state.confirmingPathMerge = ["路径⚡".repeat(100)]; check(); state.confirmingPathMerge = null;
     state.mode = "rename"; state.renameInput.setValue("🦄".repeat(100)); check();
     state.mode = "list"; state.flat = []; check();
   } finally { c.dispose(); }

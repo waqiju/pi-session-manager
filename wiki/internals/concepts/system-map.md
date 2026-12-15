@@ -23,7 +23,7 @@ PSM 1.0 另提供后台 RPC worker 与文件交互入口，数据独立于传统
 │ garden 转换核心（src/cli.ts，CLI 与扩展共用）                │
 │                                                            │
 │   collectJobs    扫描 sessions 目录（子目录/*.jsonl，一层） │
-│   prepareGroup   按子目录分组：全量解析 + naming.ts 命名    │
+│   prepareGroup   按逻辑目录分组：解析 + naming.ts 命名    │
 │                  计划（日期-序号-slug，序号是组内全局属性）  │
 │   processFile    每个 session:                              │
 │     parser.ts          jsonl → { header, entries }          │
@@ -43,7 +43,7 @@ PSM 1.0 另提供后台 RPC worker 与文件交互入口，数据独立于传统
 ┌────────────────────────────────────────────────────────────┐
 │ ~/.pi/agent/garden/--<cwd 转义>--/<日期>-<序号>-<slug>.     │
 │   {l0,l1,l2,l3}.md + index.md（fork 森林索引）；目录结构    │
-│   镜像 sessions                                            │
+│   默认镜像 sessions，可映射为逻辑分组                      │
 └────────────────────────────────────────────────────────────┘
 ```
 
@@ -63,6 +63,7 @@ PSM 1.0 另提供后台 RPC worker 与文件交互入口，数据独立于传统
 | `src/textwidth.ts` | CLI/插件共用的列宽与截断入口；复用 `src/vendor/pi-text/` 中带来源和许可证的上游快照，无 pi 运行时依赖；纯文本输出不引入 ANSI |
 | `src/preview.ts` | SSH 网页预览：模式/端口配置、进程内 HTTP 服务、Markdown HTML 渲染、路径校验 |
 | `src/open.ts` | gardener-open：级别选择、平台检测、打开命令 |
+| `src/path-mappings.ts` | 解析 `garden.pathMappings`，按原始 cwd 最长前缀映射 Garden 分组 |
 | `src/cli.ts` | 参数、目录扫描、命名计划、旧文件清理、增量判断、写盘 |
 | `src/naming.ts` | 输出文件命名：本地日期 + 组内序号 + slug（session_info.name → untitled 兜底） |
 | `src/parser.ts` | jsonl → Entry[]；容忍 append 到一半的残缺末行 |
@@ -89,7 +90,7 @@ PSM 1.0 另提供后台 RPC worker 与文件交互入口，数据独立于传统
 
 - `collectJobs` 只扫一层子目录；sessions 下的嵌套目录（如 `.mono/`，约 67 个文件）
   不会被转换（2026-09-14 发现，待决策是否递归）。
-- 同一目录出现两个 session id 相同的 jsonl 时（pi 实际不会产生），旧文件清理可能
+- 未映射的同一目录出现两个 session id 相同的 jsonl 时（pi 实际不会产生），旧文件清理可能
   误删对方输出（清理只按 frontmatter session_id 匹配）。
 - 扩展只转换**当前会话**的文件；全量回填用 CLI 或 `/gardener-output all`。
 - `/garden` 选择器以 garden md 为唯一数据源：未转换的 session 不出现在列表中

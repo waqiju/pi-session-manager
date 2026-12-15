@@ -78,11 +78,6 @@ export interface SelectorOptions {
     prepare: () => Promise<{ ok: true; preview: ReverseSyncPreview } | { ok: false; error: string }>;
     apply: () => Promise<{ ok: true; message: string } | { ok: false; error: string }>;
   };
-  /** Hidden Alt+M: current cwd only; shown only in expanded help. */
-  pathMerge?: {
-    prepare: () => Promise<string[] | null>;
-    apply: () => Promise<string>;
-  };
   /** 终端高度（可选，用于自适应 maxVisible）；不传则回退 process.stdout.rows / 24 */
   getTerminalHeight?: () => number;
   maxVisible?: number;
@@ -278,15 +273,6 @@ export function isCtrlLetter(data: string, letter: string): boolean {
   return Number(m[1]) === code && (modifier & ~KITTY_LOCK_MASK) === 4;
 }
 
-export function isAltLetter(data: string, letter: string): boolean {
-  const code = letter.charCodeAt(0);
-  if (data === `\x1b${letter}` || data === `\x1b[27;3;${code}~`) return true;
-  const m = data.match(/^\x1b\[(\d+)(?::\d*)?(?::\d+)?(?:;(\d+))?(?::\d+)?u$/);
-  if (!m) return false;
-  const modifier = m[2] === undefined ? 0 : Number(m[2]) - 1;
-  return Number(m[1]) === code && (modifier & ~KITTY_LOCK_MASK) === 2;
-}
-
 // ---------- 选择器组件 ----------
 
 type Scope = "current" | "all";
@@ -321,12 +307,10 @@ export class GardenSelectorComponent {
   };
   private renameInput = new LineInput();
   private renameTarget: SessionListItem | null = null;
-  private confirmingPathMerge: string[] | null = null;
-  private mergingPaths = false;
   private confirmingDelete: SessionListItem | null = null;
   private confirmingReverseSync: ReverseSyncPreview | null = null;
   private flat: VisibleFlatNode[] = [];
-  /** JSONL basename 稳定跨目录别名/改名；只在本次打开期间保留。 */
+  /** JSONL basename 稳定跨改名；只在本次打开期间保留。 */
   private collapsed = new Set<string>();
   private selectedIndex = 0;
   private initialSelectionPending = true;
@@ -520,8 +504,7 @@ export class GardenSelectorComponent {
 
   private isCurrent(item: SessionListItem): boolean {
     if (!this.opts.currentFilePath) return false;
-    // Project aliases may give the same session a different directory in All scope.
-    return item.path === this.opts.currentFilePath || path.basename(item.path) === path.basename(this.opts.currentFilePath);
+    return item.path === this.opts.currentFilePath;
   }
 
   // ----- 删除 / 重命名 -----
@@ -660,46 +643,6 @@ export class GardenSelectorComponent {
     this.requestRender();
   }
 
-  // Hidden path alias maintenance; no background scan and no global chooser.
-  private async mergePaths(apply = false): Promise<void> {
-    if (!this.opts.pathMerge || this.mergingPaths || this.disposed) return;
-    if (this.scope !== "current") {
-      this.setStatus("目录合并仅支持 Current 作用域", "error", 3000);
-      this.requestRender();
-      return;
-    }
-    this.mergingPaths = true;
-    this.confirmingPathMerge = null;
-    this.setStatus(apply ? "正在合并目录…" : "正在检测当前目录…");
-    this.requestRender();
-    try {
-      if (apply) {
-        const message = await this.opts.pathMerge.apply();
-        if (this.disposed) return;
-        this.setStatus(message);
-      } else {
-        const preview = await this.opts.pathMerge.prepare();
-        if (this.disposed) return;
-        this.confirmingPathMerge = preview;
-        this.setStatus(preview ? null : "当前目录未发现可合并的路径", "info", 4000);
-      }
-    } catch (e) {
-      if (!this.disposed) this.setStatus(`目录合并: ${(e as Error).message}`, "error");
-    } finally {
-      this.mergingPaths = false;
-      if (!this.disposed) {
-        if (apply) {
-          // Invalidate in-flight All loads as well as the cache after mutation/rollback.
-          ++this.loadSeq.all;
-          this.loading.all = false;
-          this.items.all = null;
-          await this.loadScope("current");
-        }
-        this.requestRender();
-      }
-    }
-  }
-
   private beginTransplant(): void {
     if (this.scope !== "current") return this.setStatus("移栽仅支持 Current", "error", 3000);
     const source = this.flat[this.selectedIndex]?.session;
@@ -765,13 +708,7 @@ export class GardenSelectorComponent {
     // Never let a delayed initial load override an interaction already in progress.
     this.initialSelectionPending = false;
     const kb = this.keybindings;
-    if (this.mergingPaths || this.moving?.saving) return;
-    if (this.confirmingPathMerge) {
-      if (kb.matches(data, "tui.select.confirm")) void this.mergePaths(true);
-      else if (kb.matches(data, "tui.select.cancel")) this.confirmingPathMerge = null;
-      this.requestRender();
-      return;
-    }
+    if (this.moving?.saving) return;
     // 删除确认态：吞掉所有其他键
     if (this.confirmingDelete) {
       if (kb.matches(data, "tui.select.confirm")) {
@@ -880,9 +817,6 @@ export class GardenSelectorComponent {
     } else if (this.opts.copyToClipboard && isCtrlLetter(data, "y")) {
       void this.doCopySubtree();
       return; // doCopySubtree 自渲染
-    } else if (this.opts.pathMerge && isAltLetter(data, "m")) {
-      void this.mergePaths();
-      return;
     } else if (this.opts.reverseSync && isCtrlLetter(data, "g")) {
       void this.doPrepareReverseSync();
       return;
@@ -965,7 +899,6 @@ export class GardenSelectorComponent {
     if (this.opts.renameSession) commands.push("Ctrl+R 改名（Enter 保存 / Esc 取消）");
     if (this.opts.deleteSession) commands.push("Ctrl+D 删除（Enter 确认 / Esc 取消）");
     if (this.opts.reverseSync) commands.push("Ctrl+G 反向同步 index.md（仅 Current）");
-    if (this.opts.pathMerge) commands.push("Alt+M 合并当前目录别名（仅 Current；Enter 确认 / Esc 取消）");
     commands.push("Ctrl+H 展开 / 收起全部操作说明");
     // Wrap rather than truncate: even narrow terminals must expose every command.
     const lines: string[] = [];
@@ -1053,14 +986,6 @@ export class GardenSelectorComponent {
     const lines: string[] = [];
     lines.push(this.border(width));
     lines.push(...this.renderHeader(width));
-    if (this.confirmingPathMerge) {
-      for (const line of this.confirmingPathMerge) {
-        lines.push(truncateToWidth(line, width, "…"));
-      }
-      lines.push(truncateToWidth("Enter 确认合并 · Esc 取消", width, "…"));
-      lines.push(this.border(width));
-      return lines;
-    }
     if (this.mode === "rename") {
       lines.push(...this.renderRename(width));
       lines.push(this.border(width));

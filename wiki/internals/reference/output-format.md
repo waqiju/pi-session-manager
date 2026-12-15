@@ -16,7 +16,7 @@ garden 生成的 markdown 的完整格式约定。面向：阅读者、后续处
   编号是组内全局属性：插入更早的 session 会使后续序号漂移（文件改名）
 - **slug**：最后一条 `session_info.name`（用户可多次 `/name`，last wins）；
   无 → `untitled`。空白与文件系统非法字符压为 `_`，尾部 `.` 去掉，最长 40 字符
-- `level` ∈ `l0` / `l1` / `l2` / `l3`。目录结构镜像 sessions
+- `level` ∈ `l0` / `l1` / `l2` / `l3`。目录结构默认镜像 sessions，配置 `garden.pathMappings` 时按逻辑路径分组
 
 改名或序号漂移时旧文件会成为孤儿：写入前按 frontmatter `session_id` 匹配删除
 同 session 的旧命名文件（只读旧文件前 2KB）。源 jsonl 已删除的孤儿输出不删
@@ -35,7 +35,7 @@ garden 生成的 markdown 的完整格式约定。面向：阅读者、后续处
 | `messages` | map | 各 role 消息计数，如 `user: 9`、`assistant: 116` |
 | `tokens` | map | `input` / `output` / `cache_read` / `cache_write` / `total`（含 compaction/branch_summary 的 usage） |
 | `cost_total` | number | 成本合计（4 位小数） |
-| `source` | string | 源 jsonl 文件名 |
+| `source` | string | 源 jsonl 文件名；若物理分组与输出分组不同，写为 `物理分组/文件名`（相对于 sessions） |
 | `parent_session` | string | 可选。fork 父 session 的 jsonl 全路径（header.parentSession 原样记录；选择器 fork 树按其 basename 配对） |
 | `generator` | string | 固定 `"garden"` |
 | `version` | string | `GARDEN_VERSION`；增量判断依据 |

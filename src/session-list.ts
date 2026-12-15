@@ -6,7 +6,7 @@
  *   - frontmatter → id / cwd / started / ended / name / messages 计数 / source / parent_session
  *   - 正文 → firstMessage（首个 `## 🙋 User` 小节）与 allMessagesText（全文搜索语料，
  *     `fullText:false` 时只读头部 4KB，退回只搜 id/name/cwd）
- *   - jsonl 路径 = <sessionsRoot>/<sub>/<frontmatter source> 重建（选择器选中时交回 pi
+ *   - jsonl 路径 = <sessionsRoot>/<physical sub>/<filename> 重建（选择器选中时交回 pi
  *     switchSession；文件已删的可能性在选中时再校验，列表期零额外 syscall）
  *   - 无 source 字段的旧版产物跳过（/gardener-output all 回填后即出现）
  *
@@ -16,6 +16,7 @@
 
 import { open, readdir, stat } from "node:fs/promises";
 import path from "node:path";
+import { gardenSub, mappedProject, readPathMappings } from "./path-mappings.ts";
 
 /** 选择器消费的 session 列表项（md 是唯一数据源） */
 export interface SessionListItem {
@@ -52,7 +53,7 @@ export interface GardenFrontmatter {
   cwd?: string;
   started?: string;
   ended?: string;
-  /** jsonl 文件名（basename），重建 jsonl 路径用 */
+  /** jsonl 文件名或 physical-sub/文件名，重建 jsonl 路径用 */
   source?: string;
   /** jsonl header.parentSession 原样记录（全路径，可能是 Windows 反斜杠风格） */
   parentSession?: string;
@@ -134,7 +135,7 @@ export async function collectSubdirs(gardenRoot: string): Promise<string[]> {
   try {
     const entries = await readdir(gardenRoot, { withFileTypes: true });
     return entries
-      .filter((e) => (e.isDirectory() || e.isSymbolicLink()) && !e.name.startsWith("."))
+      .filter((e) => e.isDirectory() && !e.name.startsWith("."))
       .map((e) => path.join(gardenRoot, e.name))
       .sort();
   } catch {
@@ -233,14 +234,17 @@ export async function listProjectSessions(gardenDir: string, opts: FastListOptio
       if (!text) return null;
       const fm = parseGardenFrontmatter(text);
       if (!fm.sessionId || !fm.source) return null; // 旧版产物（无 source）跳过：all 回填后出现
+      const parts = fm.source.split("/");
+      if (parts.length > 2 || parts.some(p => !p || p === "." || p === ".." || /[\\:\0]/.test(p)) || !fm.source.endsWith(".jsonl")) return null;
+      const sourceDir = path.join(sessionsRoot, parts.length === 2 ? parts[0] : sub);
       const stripped = stripFrontmatter(text);
       const item: SessionListItem = {
-        path: path.join(sessionsRoot, sub, fm.source),
+        path: path.join(sourceDir, parts.at(-1)!),
         id: fm.sessionId,
         cwd: fm.cwd ?? "",
         name: fm.name,
         parentSessionPath: fm.parentSession
-          ? path.join(sessionsRoot, sub, path.basename(fm.parentSession.replace(/\\/g, "/")))
+          ? path.join(sourceDir, path.basename(fm.parentSession.replace(/\\/g, "/")))
           : undefined,
         created: toDate(fm.started, st.mtimeMs),
         modified: toDate(fm.ended, st.mtimeMs),
@@ -274,7 +278,13 @@ export async function listProjectSessions(gardenDir: string, opts: FastListOptio
       byId.set(item.id, { item, mtimeMs });
     }
   }
-  return [...byId.values()].map((v) => v.item);
+  const result = [...byId.values()].map(v => v.item);
+  // A parent can be in another physical group. Reverse sync needs its actual local path.
+  const paths = new Map(result.map(item => [path.basename(item.path), item.path]));
+  for (const item of result) {
+    if (item.parentSessionPath) item.parentSessionPath = paths.get(path.basename(item.parentSessionPath)) ?? item.parentSessionPath;
+  }
+  return result;
 }
 
 /** all scope：garden 根下全部子目录的快速列表（一层，跳过隐藏目录）；子目录间并发 */
@@ -295,17 +305,16 @@ export async function listAllSessions(gardenRoot: string, opts: FastListOptions 
       },
     });
   });
-  // Aliased project directories expose the same JSONL via different paths.
-  // Session UUID is stable; avoid duplicate roots/children in All after linking.
-  return [...new Map(perDir.flat().map((item) => [item.id, item])).values()];
+  return perDir.flat();
 }
 
-/** 推导 sessionDir 对应的 garden 输出目录：<agentRoot>/sessions/<sub> → <agentRoot>/garden/<sub> */
-export function gardenDirForSessionDir(sessionDir: string): string {
-  return path.join(path.dirname(path.dirname(sessionDir)), "garden", path.basename(sessionDir));
+/** Current scope also works before the first JSONL has been written. */
+export function gardenDirForSessionDir(sessionDir: string, cwd?: string): string {
+  const project = mappedProject(cwd, readPathMappings(path.dirname(sessionDir)));
+  return path.join(gardenRootForSessionDir(sessionDir), gardenSub(project, path.basename(sessionDir)));
 }
 
 /** 推导 sessionDir 对应的 garden 根目录：<agentRoot>/sessions/<sub> → <agentRoot>/garden */
 export function gardenRootForSessionDir(sessionDir: string): string {
-  return path.dirname(gardenDirForSessionDir(sessionDir));
+  return path.join(path.dirname(path.dirname(sessionDir)), "garden");
 }

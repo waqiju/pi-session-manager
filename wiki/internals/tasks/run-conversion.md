@@ -19,7 +19,7 @@ node src/cli.ts <xxx.jsonl>
 node src/cli.ts ... -o <输出目录>
 ```
 
-- 输出默认在 sessions 的同级 `garden/`，目录结构镜像 sessions 的子目录
+- 输出默认在 sessions 的同级 `garden/`，默认镜像 sessions 的子目录；跨平台合并输出见 [garden.pathMappings](../reference/extension.md#gardenpathmappings)
 - 增量：输出 mtime ≥ 源 mtime、frontmatter `version` 等于当前 `GARDEN_VERSION`、且
   frontmatter `session_id` 等于本 session 才跳过；想全量重生成，bump `GARDEN_VERSION`
   （见 Related 的 tune-budget）。session_id 校验是撞车自愈的关键：live 转换曾把别 session
