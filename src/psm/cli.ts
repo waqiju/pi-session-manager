@@ -28,12 +28,11 @@ const usage = `psm — file-driven background Pi sessions (Pi >= 1.5; Linux/WSL/
   psm list [--all] [--group <name>] [--json]
   psm status <run-id>                JSON status; numeric IDs accept shorthand (1 = 000001)
   psm open <run-id> [--level l1|l3]   Open archive (default L3) using the garden system opener
-  psm <numeric-id> <text>            Shorthand for psm prompt <id> <text>
-  psm <numeric-id> --file <path>     Submit a UTF-8 prompt file
   psm logs <run-id> [--format text|json] [--lines 100] [--no-follow]
   psm prompt <run-id> <text>         Submit the next turn (queued while running)
   psm prompt <run-id> --file <path>   Read a UTF-8 prompt file
   psm wait <run-id> [--turn <number>] [--timeout <seconds>] [--json]
+                                     Wait for turn completion (suggested tool timeout: 7200s / 2h)
   psm stop <run-id>                  Request shutdown and wait up to 10 seconds
   psm restart <run-id> [--json]      Restart worker, resume session; never replay interrupted turns
 
