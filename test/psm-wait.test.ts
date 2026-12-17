@@ -111,6 +111,7 @@ test("CLI JSON, timeout, signals and worker failures using actual background wor
   const { stdout } = await exec(process.execPath, [cli, "wait", run.id, "--turn", submitted.number, "--json"], { cwd });
   const result = JSON.parse(stdout);
   assert.equal(result.state, "completed");
+  assert.equal(result.hint, undefined);
   assert.equal(result.number, "002");
   assert.ok(existsSync(result.output));
   assert.equal(inspectRun(run.dir).alive, true);
@@ -121,7 +122,15 @@ test("CLI JSON, timeout, signals and worker failures using actual background wor
   await submitPrompt(run.dir, "hang");
   await assert.rejects(exec(process.execPath, [cli, "wait", run.id, "--timeout", "0.05", "--json"], { cwd }), (error: any) => {
     assert.equal(error.code, 124);
-    assert.equal(JSON.parse(error.stdout).state, "timeout");
+    const timeout = JSON.parse(error.stdout);
+    assert.equal(timeout.state, "timeout");
+    assert.match(timeout.hint, /--timeout 7200/);
+    return true;
+  });
+  await assert.rejects(exec(process.execPath, [cli, "wait", run.id, "--timeout", "0.05"], { cwd }), (error: any) => {
+    assert.equal(error.code, 124);
+    assert.match(error.stdout, /State: timeout/);
+    assert.match(error.stderr, /Hint: .*--timeout 7200/);
     return true;
   });
   const child = spawn(process.execPath, [cli, "wait", run.id, "--json"], { cwd, stdio: ["ignore", "pipe", "pipe"] });

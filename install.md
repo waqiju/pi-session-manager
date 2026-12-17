@@ -31,6 +31,7 @@ npm install -g @earendil-works/pi-coding-agent
 mkdir -p "$HOME/.local/share"
 git clone --branch main https://github.com/waqiju/pi-session-manager.git "$HOME/.local/share/pi-session-manager"
 cd "$HOME/.local/share/pi-session-manager"
+chmod +x src/psm/cli.ts src/cli.ts
 npm ci --ignore-scripts --legacy-peer-deps
 npm link --ignore-scripts --legacy-peer-deps
 ```
@@ -93,6 +94,7 @@ git status --short --branch
 git fetch origin
 git switch main
 git pull --ff-only origin main
+chmod +x src/psm/cli.ts src/cli.ts
 npm ci --ignore-scripts --legacy-peer-deps
 npm link --ignore-scripts --legacy-peer-deps
 psm --help

@@ -119,11 +119,14 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
       const result = await waitForTurn(run.dir, { turn: values.turn,
         timeoutSeconds: values.timeout === undefined ? undefined : Number(values.timeout), signal: controller.signal });
       if (result.state === "cancelled") result.exitCode = signalCode;
-      if (values.json) console.log(JSON.stringify(result, null, 2));
+      const hint = result.state === "timeout" && Number(values.timeout) < 7200
+        ? "For long-running workers, retry with --timeout 7200 (2 hours)." : undefined;
+      if (values.json) console.log(JSON.stringify({ ...result, hint }, null, 2));
       else {
         console.log(`Run: ${result.id}\nTurn: ${result.number}\nState: ${result.state}${result.output ? `\nReply: ${result.output}` : ""}`);
         if (result.state === "handled") console.log("Handled by extension; no model reply.");
         if (result.error) console.error(result.error);
+        if (hint) console.error(`Hint: ${hint}`);
       }
       process.exitCode = result.exitCode;
     } finally {
