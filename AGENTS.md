@@ -31,3 +31,7 @@ garden（pi-session-manager）：把 pi 的 session 记录（`.jsonl`，机器�
   [tune-budget](wiki/internals/tasks/tune-budget.md)
 - **截断哲学**：宁多不少、头尾 6:4、整行/词边界断点、永不硬切 ——
   [truncation](wiki/internals/concepts/truncation.md)
+
+## 指路
+
+- `tdp`：`progress/ReadMe.md`
