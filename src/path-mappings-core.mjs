@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
+export const VPATH_PREFIX = "vpath://";
+
 // cwd can belong to another OS or machine. Never resolve it against the host filesystem.
 export function normalizePath(value) {
   return value
@@ -8,6 +10,17 @@ export function normalizePath(value) {
     .replace(/\/{2,}/g, "/")
     .replace(/^([a-z]):\//, (_, drive) => `${drive.toUpperCase()}:/`)
     .replace(/\/$/, "");
+}
+
+export function parseVpath(input) {
+  if (typeof input !== "string" || !input.startsWith(VPATH_PREFIX)) return undefined;
+  const rest = input.slice(VPATH_PREFIX.length).replace(/^\/+/, "");
+  if (!rest || rest.split("/").some((s) => s === "." || s === "..")) return undefined;
+  return rest;
+}
+
+export function isAbsoluteCrossOs(p) {
+  return typeof p === "string" && /^(?:[a-zA-Z]:[/\\]|\/)/.test(p);
 }
 
 function validateVirtualName(name) {
@@ -78,6 +91,71 @@ export function resolveLocalPath(virtualPath, mappings, existsFn = existsSync) {
         return candidate;
       }
     }
+  }
+  return undefined;
+}
+
+export function canonicalizePath(inputPath, workspaceRoots = [], mappings = []) {
+  const normInput = normalizePath(inputPath);
+  const multiRoot = workspaceRoots.length > 1;
+  // Priority 1: relative to workspace_roots
+  for (const root of workspaceRoots) {
+    const normRoot = normalizePath(root);
+    if (normInput === normRoot || normInput.startsWith(normRoot + "/")) {
+      const rel = normInput.slice(normRoot.length).replace(/^\/+/, "");
+      const rootPrefix = path.basename(normRoot);
+      const relPath = multiRoot ? `${rootPrefix}/${rel}` : rel;
+      return { path: relPath, kind: "relative" };
+    }
+  }
+  // Priority 2: vpath:// via pathMappings
+  const virtual = mappedProject(normInput, mappings);
+  if (virtual) {
+    return { path: `${VPATH_PREFIX}${virtual}`, kind: "vpath" };
+  }
+  // Priority 3: absolute path fallback
+  return { path: normInput, kind: "absolute" };
+}
+
+export function resolvePathWithFallback(storedPath, workspaceRoots = [], mappings = [], existsFn = existsSync) {
+  if (!storedPath) return undefined;
+  // Case 1: explicit vpath://
+  const virtual = parseVpath(storedPath);
+  if (virtual) {
+    return resolveLocalPath(virtual, mappings, existsFn);
+  }
+  // Case 2: relative path under workspace_roots
+  if (!isAbsoluteCrossOs(storedPath)) {
+    const rel = storedPath.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (workspaceRoots.length === 1) {
+      return path.resolve(workspaceRoots[0], rel);
+    }
+    if (workspaceRoots.length > 1) {
+      const slashIdx = rel.indexOf("/");
+      if (slashIdx > 0) {
+        const prefix = rel.slice(0, slashIdx);
+        const rest = rel.slice(slashIdx + 1);
+        for (const root of workspaceRoots) {
+          if (path.basename(root) === prefix) {
+            return path.resolve(root, rest);
+          }
+        }
+      }
+      for (const root of workspaceRoots) {
+        const candidate = path.resolve(root, rel);
+        if (existsFn(candidate)) return candidate;
+      }
+      return path.resolve(workspaceRoots[0], rel);
+    }
+    return undefined;
+  }
+  // Case 3: absolute path (direct check, then self-heal via pathMappings)
+  if (existsFn(storedPath)) {
+    return storedPath;
+  }
+  const healedVirtual = mappedProject(storedPath, mappings);
+  if (healedVirtual) {
+    return resolveLocalPath(healedVirtual, mappings, existsFn);
   }
   return undefined;
 }

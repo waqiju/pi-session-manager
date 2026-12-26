@@ -27,7 +27,8 @@
   },
   "pi": {
     "extensions": [
-      "./extensions/garden.ts"
+      "./extensions/garden.ts",
+      "./extensions/vpath.ts"
     ]
   },
   "peerDependencies": {

@@ -6,7 +6,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { transplantSession } from "../src/transplant.ts";
 import { collectJobs } from "../src/cli.ts";
-import { gardenSub, mappedProject, readPathMappings, resolveLocalPath } from "../src/path-mappings.ts";
+import {
+  canonicalizePath,
+  gardenSub,
+  mappedProject,
+  readPathMappings,
+  resolveLocalPath,
+  resolvePathWithFallback,
+} from "../src/path-mappings.ts";
+import { rewritePathArg } from "../extensions/vpath.ts";
 import { gardenDirForSessionDir, listAllSessions, listProjectSessions } from "../src/session-list.ts";
 import { convertSessionFile } from "../extensions/garden.ts";
 
@@ -102,4 +110,47 @@ test("multi-segment virtual paths map aliases and reverse-resolve locally", t =>
     configure(bad);
     assert.throws(() => readPathMappings(sessions), /pathMappings/);
   }
+});
+
+test("canonicalizePath, resolvePathWithFallback, and vpath extension handle 3 tiers", t => {
+  const { sessions, configure } = setup(t);
+  configure({
+    "1_Workspace": ["D:/1_Workspace", "/mnt/d/1_Workspace"],
+    "1_Workspace/bot": ["D:/1_Workspace/bot_diezhi", "/mnt/d/1_Workspace/bot_diezhi"],
+  });
+  const mappings = readPathMappings(sessions);
+  const roots = ["/mnt/d/1_Workspace/bot_diezhi"];
+
+  assert.deepEqual(
+    canonicalizePath("/mnt/d/1_Workspace/bot_diezhi/wiki/a.md", roots, mappings),
+    { path: "wiki/a.md", kind: "relative" }
+  );
+  assert.deepEqual(
+    canonicalizePath("/mnt/d/1_Workspace/bot_home/AGENTS.md", roots, mappings),
+    { path: "vpath://1_Workspace/bot_home/AGENTS.md", kind: "vpath" }
+  );
+  assert.deepEqual(
+    canonicalizePath("/opt/notes/foo.md", roots, mappings),
+    { path: "/opt/notes/foo.md", kind: "absolute" }
+  );
+
+  const existing = new Set([
+    "/mnt/d/1_Workspace/bot_diezhi/wiki/a.md",
+    "/mnt/d/1_Workspace/bot_home/AGENTS.md",
+  ]);
+  const has = (p: string) => existing.has(p);
+
+  assert.equal(resolvePathWithFallback("wiki/a.md", roots, mappings, has), "/mnt/d/1_Workspace/bot_diezhi/wiki/a.md");
+  assert.equal(
+    resolvePathWithFallback("vpath://1_Workspace/bot_home/AGENTS.md", roots, mappings, has),
+    "/mnt/d/1_Workspace/bot_home/AGENTS.md"
+  );
+  // Cross-OS absolute fallback self-heals via pathMappings
+  assert.equal(
+    resolvePathWithFallback("D:/1_Workspace/bot_home/AGENTS.md", roots, mappings, has),
+    "/mnt/d/1_Workspace/bot_home/AGENTS.md"
+  );
+  assert.equal(rewritePathArg("vpath://1_Workspace/bot_home/AGENTS.md", mappings, has), "/mnt/d/1_Workspace/bot_home/AGENTS.md");
+  assert.equal(rewritePathArg("D:/1_Workspace/bot_home/AGENTS.md", mappings, has), "/mnt/d/1_Workspace/bot_home/AGENTS.md");
+  assert.equal(rewritePathArg("wiki/a.md", mappings, has), undefined);
 });
