@@ -341,3 +341,16 @@ test("list includes live old runs and recent history, stale heartbeat is interru
   // Do not ask teardown to stop this test process.
   writeJson(path.join(root, "live/run.json"), { ...base, id: "live", dir: path.join(root, "live"), state: "stopped" });
 });
+
+test("readJson returns fallback immediately, throws on missing without fallback, and reads valid JSON", (t) => {
+  const { root } = setup(t);
+  const missing = path.join(root, "does-not-exist.json");
+  assert.deepEqual(readJson(missing, { ok: true }), { ok: true });
+  assert.throws(() => readJson(missing), /Cannot read JSON/);
+  const valid = path.join(root, "valid.json");
+  writeJson(valid, { value: 42 });
+  assert.deepEqual(readJson(valid), { value: 42 });
+  const broken = path.join(root, "broken.json");
+  writeFileSync(broken, "{not json", "utf8");
+  assert.throws(() => readJson(broken), /Cannot read JSON/);
+});
