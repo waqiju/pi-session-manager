@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { transplantSession } from "../src/transplant.ts";
 import { collectJobs } from "../src/cli.ts";
-import { mappedProject, readPathMappings } from "../src/path-mappings.ts";
+import { gardenSub, mappedProject, readPathMappings, resolveLocalPath } from "../src/path-mappings.ts";
 import { gardenDirForSessionDir, listAllSessions, listProjectSessions } from "../src/session-list.ts";
 import { convertSessionFile } from "../extensions/garden.ts";
 
@@ -79,4 +79,27 @@ test("identical synced sessions count once; divergent copies and flattened colli
   assert.equal(collectJobs(sessions).jobs.length, 1);
   add("nested", "/mnt/d/dev/a/b", "y", 3);
   assert.throws(() => collectJobs(sessions), /目录冲突/);
+});
+
+test("multi-segment virtual paths map aliases and reverse-resolve locally", t => {
+  const { sessions, configure } = setup(t);
+  configure({
+    "1_Workspace": ["D:/1_Workspace", "/mnt/d/1_Workspace", "/Users/plato/1_Workspace"],
+    "1_Workspace/bot": ["D:/1_Workspace/bot_diezhi", "/mnt/d/1_Workspace/bot_diezhi"],
+  });
+  const mappings = readPathMappings(sessions);
+  assert.equal(mappedProject("/mnt/d/1_Workspace/bot_diezhi", mappings), "1_Workspace/bot");
+  assert.equal(mappedProject("D:/1_Workspace/bot_diezhi/src", mappings), "1_Workspace/bot/src");
+  assert.equal(mappedProject("/Users/plato/1_Workspace/bot", mappings), "1_Workspace/bot");
+  assert.equal(gardenSub(mappedProject("/mnt/d/1_Workspace/bot_diezhi", mappings), "--fallback--"), "--1_Workspace-bot--");
+
+  const existing = new Set(["/mnt/d/1_Workspace/bot_diezhi", "/mnt/d/1_Workspace/bot_diezhi/src"]);
+  assert.equal(resolveLocalPath("1_Workspace/bot", mappings, (p) => existing.has(p)), "/mnt/d/1_Workspace/bot_diezhi");
+  assert.equal(resolveLocalPath("1_Workspace/bot/src", mappings, (p) => existing.has(p)), "/mnt/d/1_Workspace/bot_diezhi/src");
+  assert.equal(resolveLocalPath("1_Workspace/missing", mappings, (p) => existing.has(p)), undefined);
+
+  for (const bad of [{ "/a": ["/dev"] }, { "a/": ["/dev"] }, { "a//b": ["/dev"] }, { "a/../b": ["/dev"] }, { "a:b": ["/dev"] }]) {
+    configure(bad);
+    assert.throws(() => readPathMappings(sessions), /pathMappings/);
+  }
 });

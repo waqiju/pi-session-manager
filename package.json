@@ -11,6 +11,12 @@
     "garden": "src/cli.ts",
     "psm": "src/psm/cli.ts"
   },
+  "exports": {
+    "./path-mappings": {
+      "types": "./src/path-mappings-core.d.ts",
+      "import": "./src/path-mappings-core.mjs"
+    }
+  },
   "engines": {
     "node": ">=22.19"
   },
