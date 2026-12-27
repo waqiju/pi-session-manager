@@ -32,5 +32,5 @@ test("personal keybindings release Ctrl+G and Ctrl+E while preserving End", () =
   assert.equal(bindings["app.editor.external"], "ctrl+e");
   assert.deepEqual(bindings["tui.editor.cursorLineEnd"], ["end"]);
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  assert.deepEqual(pkg.pi.extensions, ["./extensions/garden.ts"]);
+  assert.deepEqual(pkg.pi.extensions, ["./extensions/garden.ts", "./extensions/vpath.ts"]);
 });

@@ -12,6 +12,10 @@
     "psm": "src/psm/cli.ts"
   },
   "exports": {
+    "./metadata": {
+      "types": "./src/metadata.d.ts",
+      "import": "./src/metadata.ts"
+    },
     "./path-mappings": {
       "types": "./src/path-mappings-core.d.ts",
       "import": "./src/path-mappings-core.mjs"
@@ -23,7 +27,7 @@
   "scripts": {
     "garden": "node src/cli.ts",
     "psm": "node src/psm/cli.ts",
-    "test": "node --test test/render.test.ts test/truncate.test.ts test/naming.test.ts test/cli.test.ts test/extension.test.ts test/session-list.test.ts test/session-tree.test.ts test/garden-selector.test.ts test/index-page.test.ts test/textwidth.test.ts test/textwidth-regression.test.ts test/open.test.ts test/open-mappings.test.ts test/reverse-sync.test.ts test/path-mappings.test.ts test/garden-shortcut.test.ts test/psm.test.ts test/psm-feedback.test.ts test/psm-interaction.test.ts test/psm-lifecycle.test.ts test/psm-logs.test.ts test/psm-real-pi.test.ts test/psm-pipeline.test.ts test/psm-search.test.ts test/psm-pipeline-real.test.ts test/psm-models.test.ts test/psm-wait.test.ts"
+    "test": "node --test test/session-meta.test.ts test/render.test.ts test/truncate.test.ts test/naming.test.ts test/cli.test.ts test/extension.test.ts test/session-list.test.ts test/session-tree.test.ts test/garden-selector.test.ts test/index-page.test.ts test/textwidth.test.ts test/textwidth-regression.test.ts test/open.test.ts test/open-mappings.test.ts test/reverse-sync.test.ts test/path-mappings.test.ts test/garden-shortcut.test.ts test/psm.test.ts test/psm-feedback.test.ts test/psm-interaction.test.ts test/psm-lifecycle.test.ts test/psm-logs.test.ts test/psm-real-pi.test.ts test/psm-pipeline.test.ts test/psm-search.test.ts test/psm-pipeline-real.test.ts test/psm-models.test.ts test/psm-wait.test.ts"
   },
   "pi": {
     "extensions": [

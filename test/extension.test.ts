@@ -243,6 +243,22 @@ test("扩展: agent_settled live 防抖", async () => {
   }
 });
 
+test("扩展: 节流窗口内的最后一次 settled 延迟补偿，无需下一轮消息", async t => {
+  const { root, sessionFile } = setup();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  await withEnv({ PI_GARDEN_LIVE_INTERVAL_S: '0.05' }, async () => {
+    const { pi, handlers } = mockPi();
+    garden(pi as any);
+    const ctx = mockCtx(sessionFile, []);
+    await handlers.get('session_start')!({}, ctx);
+    const md = path.join(root, 'garden', '--tmp-proj--', `${SAMPLE_BASE}.l1.md`);
+    unlinkSync(md);
+    await handlers.get('agent_settled')!({}, ctx);
+    await new Promise(resolve => setTimeout(resolve, 120));
+    assert.ok(existsSync(md));
+  });
+});
+
 test("扩展: PI_GARDEN=0 完全停用", async () => {
   await withEnv({ PI_GARDEN: "0" }, async () => {
     const { pi, handlers, commands } = mockPi();

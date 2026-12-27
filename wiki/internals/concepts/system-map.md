@@ -55,6 +55,8 @@ PSM 1.0 另提供后台 RPC worker 与文件交互入口，数据独立于传统
 | `extensions/garden-selector.ts` | `/garden` 自绘选择器组件：零 realpathSync（内建组件在 drvfs 上卡 ~22s 的根因绕过）；零运行时 pi 依赖，node --test 可直测 |
 | `extensions/garden-clipboard.ts` | 选择器 Ctrl+Y 子树复制：自解释文本 + 平台剪贴板命令 |
 | `extensions/garden-files.ts` | 选择器删除操作：jsonl（trash 优先）+ garden md 产物清理 |
+| `src/session-meta.ts` | 会话标题读取、重命名、单会话导出；公共入口 `pi-session-manager/metadata` |
+| `src/garden-sync.ts` | 宿主按需启动的增量巡检 worker，补齐漏掉的变更，不在每个 Pi 插件中全盘扫描 |
 | `src/session-list.ts` | `/garden` 选择器与 index.md 的数据源：只读 garden md（frontmatter + 正文），不读 jsonl（见 wiki/internals/reference/extension.md） |
 | `src/session-tree.ts` | 选择器/索引纯逻辑：fork 树（按 jsonl 文件名配对，零 syscall）+ 搜索（fuzzy / 短语 / 正则） |
 | `src/index-page.ts` | garden 目录索引 index.md 生成：fork 森林 + 相对链接嵌套列表；CLI 与扩展命令共用 |
@@ -86,6 +88,14 @@ PSM 1.0 另提供后台 RPC worker 与文件交互入口，数据独立于传统
 - **增量语义**：session 是 append-only，源文件变新才重生成；渲染逻辑变更靠
   `GARDEN_VERSION` bump 触发全量重生成（流程见 wiki/internals/tasks/tune-budget.md）。
 
+## 会话元数据与同步
+
+- JSONL 是权威记录。`sessionTitle()` 优先使用未过期的 Garden 摘要，否则从后向前分块查找最后一条 `session_info`，包括显式清空。按文件版本缓存结果，未命名时才取首条消息。`/garden` 仍只读取 Markdown。
+- `renameSession()` 优先调用宿主提供的 Pi 写入函数；没有活跃进程时支持离线追加。写入成功后立即重新导出。RPC 失败不盲目重复追加；已写入但导出失败时返回 `warning`。
+- 扩展对 `agent_settled` 保留默认 5 秒节流，并在窗口结束时补一次被跳过的更新；关闭或切换会话时取消待执行回调。`PI_GARDEN_LIVE_INTERVAL_S` 仍是节流间隔，不是巡检周期。
+- Cortex 服务通过 `startGardenSync(agentDir, report)` 托管独立 worker，每 60 秒检查标准目录内的源文件和导出版本，只对缺失、过期、源文件变化或先前失败的会话运行转换。跳过归档目录，不删除输出。`PI_GARDEN=0` 关闭巡检；服务关闭时释放 worker。没有启动宿主时只依赖扩展事件或手动导出。
+- 另一个已经打开的 Pi 终端仍持有自己的内存快照；导出刷新不会强行重载该进程。
+
 ## 已知限制
 
 - `collectJobs` 只扫一层子目录；sessions 下的嵌套目录（如 `.mono/`，约 67 个文件）
@@ -97,4 +107,4 @@ PSM 1.0 另提供后台 RPC worker 与文件交互入口，数据独立于传统
   （升级后跑一次 `/gardener-output all` 回填；旧版产物缺 `source` 字段的同样跳过）。
 - 反向同步（Ctrl+G）只对 current scope 生效（index.md 是项目级文件）；label 文本改动
   不生效（身份只认 href）。
-- 未来方向（未实现）：watch 模式（脱离 pi 生命周期的独立守护）。
+- 目前未提供脱离宿主的独立守护进程。

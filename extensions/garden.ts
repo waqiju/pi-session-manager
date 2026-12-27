@@ -41,7 +41,9 @@
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { avoidForeignBase, collectJobs, convertGroup, DEFAULT_LEVELS, parseLevels, pathsForFile, prepareGroup, processFile, type LevelName } from "../src/cli.ts";
+import { avoidForeignBase, collectJobs, convertGroup, DEFAULT_LEVELS, parseLevels, prepareGroup, processFile, type LevelName } from "../src/cli.ts";
+import { convertSessionFile, gardenPathsFor, renameSession } from "../src/session-meta.ts";
+export { convertSessionFile, gardenPathsFor };
 import { GARDEN_LEVELS, isGardenLevel, openFile, pickHighestLevelFile, type GardenLevel } from "../src/open.ts";
 import { sshOpenMessage } from "../src/open-mappings.ts";
 import { generateDirIndex, INDEX_FILE_NAME } from "../src/index-page.ts";
@@ -82,36 +84,12 @@ export function readConfig(env: NodeJS.ProcessEnv): GardenConfig {
   return { enabled: !off, liveIntervalMs, selectorFullText, levels };
 }
 
-/**
- * 只接受 pi 标准布局 .../sessions/<sub>/<file>.jsonl，返回 { sub, outRoot }；
- * 其余（非常规 session 路径）返回 null —— 防御把 garden 写到莫名其妙的目录。
- */
-export function gardenPathsFor(sessionFile: string): { sub: string; outRoot: string } | null {
-  if (!sessionFile.endsWith(".jsonl")) return null;
-  const sessionsDir = path.dirname(path.dirname(sessionFile));
-  if (path.basename(sessionsDir) !== "sessions") return null;
-  return pathsForFile(sessionFile);
-}
-
-/** 转换单个 session 文件；非常规布局或文件不存在返回 null。base = 输出文件名主体（重命名后选择器同步用） */
-export function convertSessionFile(sessionFile: string, levels: readonly LevelName[] = DEFAULT_LEVELS): { written: string[]; skipped: string[]; base: string } | null {
-  const p = gardenPathsFor(sessionFile);
-  if (!p || !existsSync(sessionFile)) return null;
-  const outDir = path.join(p.outRoot, p.sub);
-  const prepared = prepareGroup([{ src: sessionFile, sub: p.sub }], () => {});
-  if (prepared.length === 0) return null;
-  // 单 session 组的编号永远从当日 001 起（编号是组内全局属性，live 路径看不到兄弟），
-  // 与同 slug 的兄弟文件撞车会**覆盖别人的 md**（2026-09-15 Ctrl+N 后 node11 被顶掉实例）
-  // → 撞车递增避让，永不覆盖别的 session；序号短暂不准由下次组转换（all / CLI）归位
-  const one = { ...prepared[0], base: avoidForeignBase(outDir, prepared[0].base, prepared[0].id) };
-  return { ...processFile(one, outDir, levels), base: one.base };
-}
-
 export default function (pi: ExtensionAPI) {
   const cfg = readConfig(process.env);
   if (!cfg.enabled) return;
 
   let lastConvertAt = 0;
+  let trailing: ReturnType<typeof setTimeout> | undefined;
   let lastErrorMsg = "";
 
   async function openTarget(file: string, gardenRoot: string, ctx: ExtensionContext): Promise<void> {
@@ -134,6 +112,8 @@ export default function (pi: ExtensionAPI) {
 
   /** 各触发点共用的转换入口；返回给人看的简报（仅命令用得上） */
   function convertCurrent(ctx: ExtensionContext): string | null {
+    clearTimeout(trailing);
+    trailing = undefined;
     const file = ctx.sessionManager.getSessionFile();
     if (!file) return null; // ephemeral session，无文件可转
     lastConvertAt = Date.now();
@@ -170,8 +150,12 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("agent_settled", async (_event, ctx) => {
     if (!cfg.liveIntervalMs) return;
-    if (Date.now() - lastConvertAt < cfg.liveIntervalMs) return;
-    convertCurrent(ctx);
+    const wait = lastConvertAt + cfg.liveIntervalMs - Date.now();
+    if (wait <= 0) convertCurrent(ctx);
+    else if (!trailing) {
+      trailing = setTimeout(() => convertCurrent(ctx), wait);
+      trailing.unref();
+    }
   });
 
   pi.registerCommand("gardener-output", {
@@ -443,10 +427,15 @@ export default function (pi: ExtensionAPI) {
                 }
               },
               renameSession: async (item, name) => {
-                // 与内建 /resume 同一实现路径；随后立即重转，让 md frontmatter/文件名同步新名
-                const { SessionManager } = (await import("@earendil-works/pi-coding-agent")) as any;
-                SessionManager.open(item.path).appendSessionInfo(name);
-                return convertSessionFile(item.path)?.base;
+                const result = await renameSession(item.path, name, async next => {
+                  if (item.id === ctx.sessionManager.getSessionId()) pi.setSessionName(next);
+                  else {
+                    const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+                    SessionManager.open(item.path).appendSessionInfo(next);
+                  }
+                }, cfg.levels);
+                if (result.warning) notify(ctx, result.warning, "warning");
+                return result.base;
               },
               deleteSession: async (item) => {
                 const r = await deleteSessionFile(item.path);
