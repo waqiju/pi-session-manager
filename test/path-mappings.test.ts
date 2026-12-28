@@ -14,7 +14,8 @@ import {
   resolveLocalPath,
   resolvePathWithFallback,
 } from "../src/path-mappings.ts";
-import { rewritePathArg } from "../extensions/vpath.ts";
+// Keep the legacy-only fixtures independent of the developer's local root bindings.
+process.env.VPATH_CONFIG = path.join(tmpdir(), `garden-no-bindings-${process.pid}.json`);
 import { gardenDirForSessionDir, listAllSessions, listProjectSessions } from "../src/session-list.ts";
 import { convertSessionFile } from "../extensions/garden.ts";
 
@@ -112,7 +113,7 @@ test("multi-segment virtual paths map aliases and reverse-resolve locally", t =>
   }
 });
 
-test("canonicalizePath, resolvePathWithFallback, and vpath extension handle 3 tiers", t => {
+test("canonicalizePath and resolvePathWithFallback handle 3 tiers", t => {
   const { sessions, configure } = setup(t);
   configure({
     "1_Workspace": ["D:/1_Workspace", "/mnt/d/1_Workspace"],
@@ -150,7 +151,16 @@ test("canonicalizePath, resolvePathWithFallback, and vpath extension handle 3 ti
     resolvePathWithFallback("D:/1_Workspace/bot_home/AGENTS.md", roots, mappings, has),
     "/mnt/d/1_Workspace/bot_home/AGENTS.md"
   );
-  assert.equal(rewritePathArg("vpath://1_Workspace/bot_home/AGENTS.md", mappings, has), "/mnt/d/1_Workspace/bot_home/AGENTS.md");
-  assert.equal(rewritePathArg("D:/1_Workspace/bot_home/AGENTS.md", mappings, has), "/mnt/d/1_Workspace/bot_home/AGENTS.md");
-  assert.equal(rewritePathArg("wiki/a.md", mappings, has), undefined);
+});
+
+test("VPath bindings unify Garden groups with historic Pi aliases", t => {
+  const { sessions } = setup(t);
+  const file = path.join(path.dirname(sessions), 'vpath.json');
+  writeFileSync(file, JSON.stringify({ version: 1, roots: { Work: '/current' } }));
+  const old = process.env.VPATH_CONFIG;
+  process.env.VPATH_CONFIG = file;
+  t.after(() => { process.env.VPATH_CONFIG = old; });
+  const mappings = readPathMappings(sessions);
+  assert.equal(mappedProject('/current/api', mappings), mappedProject('D:/dev/api', mappings));
+  assert.equal(resolveLocalPath('Work/api', mappings, () => true), '/current/api');
 });

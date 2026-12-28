@@ -31,12 +31,14 @@
   },
   "pi": {
     "extensions": [
-      "./extensions/garden.ts",
-      "./extensions/vpath.ts"
+      "./extensions/garden.ts"
     ]
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "@waqiju/vpath": "https://codeload.github.com/waqiju/vpath/tar.gz/v0.1.0"
+  }
 }

@@ -87,7 +87,9 @@ node src/cli.ts <xxx.jsonl>        # 单文件模式
 
 ## Garden 跨机器路径映射（可选）
 
-在各机器的 `~/.pi/agent/settings.json`（与 `sessions/` 同级）加入相同的配置，列出**所有**机器的根路径：
+推荐安装 [VPath](https://github.com/waqiju/vpath)：`pi install git:github.com/waqiju/vpath` 提供文件工具解析和 Skill，不再由 PSM 重复注册。源码安装 PSM 后先执行 `npm ci --legacy-peer-deps`。在 `~/.config/vpath/config.json` 配置 `roots` 和历史 `aliases`；Garden 及 `psm run/prompt --file vpath://1_Workspace/...` 共用本机绑定。普通隔离 run 不会自动加载全局扩展。
+
+兼容旧配置：在各机器的 `~/.pi/agent/settings.json`（与 `sessions/` 同级）加入相同的配置，列出**所有**机器的根路径：
 
 ```json
 {

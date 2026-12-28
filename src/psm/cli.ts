@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { resolve as resolveInput } from '@waqiju/vpath';
 import { mkdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -161,7 +162,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   if (command === "run") {
     if (values.all || (values.file !== undefined ? rest.length !== 1 : rest.length !== 2))
       throw new Error("Usage: psm run <pipeline> <text> OR psm run <pipeline> --file <path> [--group <name>] [--json]");
-    const prompt = values.file !== undefined ? readFileSync(path.resolve(values.file), "utf8") : rest[1];
+    const prompt = values.file !== undefined ? readFileSync(resolveInput(values.file), "utf8") : rest[1];
     const run = await startPipeline(process.cwd(), rest[0], prompt, values.group);
     printStarted(run, !!values.json);
     return;
@@ -203,7 +204,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
       if (values.file !== undefined ? rest.length !== 1 : rest.length !== 2)
         throw new Error("Usage: psm prompt <run-id> <text> OR psm prompt <run-id> --file <path>");
       const run = findRun(rest[0]);
-      const text = values.file !== undefined ? readFileSync(path.resolve(values.file), "utf8") : rest[1];
+      const text = values.file !== undefined ? readFileSync(resolveInput(values.file), "utf8") : rest[1];
       const result = await submitPrompt(run.dir, text);
       if (values.json) console.log(JSON.stringify(result, null, 2));
       else console.log(`Run: ${run.id}\nTurn: ${result.number}\nInput: ${result.input}\nReply: ${result.output}`);
